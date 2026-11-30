@@ -441,6 +441,36 @@ class TeemsTranscriptSyncTest < Minitest::Test
     assert_empty calls
   end
 
+  def test_skip_list_skips_matching_subjects_without_failing
+    write_transcript_settings({ 'skip' => ['brief PREP'] })
+    stdout, stderr, status = run_sync(env: { 'LIST_FAIL' => '1' })
+    assert status.success?, stderr
+    assert_includes stdout, '2026-09-28: skipped (transcripts.skip): EERT Brief Prep'
+    refute(calls.any? { |line| line.start_with?('meeting ') })
+  end
+
+  def test_skip_list_dated_rule_applies_only_to_that_day
+    write_transcript_settings({ 'skip' => [{ 'subject' => 'EERT Brief Prep', 'date' => '2026-09-27' }] })
+    stdout, stderr, status = run_sync
+    assert status.success?, stderr
+    refute_includes stdout, 'skipped'
+    assert_equal 1, transcript_calls.length
+
+    write_transcript_settings({ 'skip' => [{ 'subject' => 'EERT Brief Prep', 'date' => '2026-09-28' }] })
+    stdout, = run_sync(env: { 'LIST_FAIL' => '1' })
+    assert_includes stdout, 'skipped (transcripts.skip): EERT Brief Prep'
+  end
+
+  def test_malformed_skip_settings_are_ignored
+    write_transcript_settings({ 'skip' => { 'subject' => 'EERT' } })
+    _, stderr, status = run_sync
+    assert status.success?, stderr
+    write_transcript_settings({ 'skip' => [nil, 42, '  ', { 'subject' => '' }, { 'date' => '2026-09-28' }] })
+    _, stderr, status = run_sync
+    assert status.success?, stderr
+    assert_equal 1, transcript_calls.length
+  end
+
   def test_meeting_listing_failure_is_reported
     _, stderr, status = run_sync(env: { 'LIST_FAIL' => '1' })
     assert_equal 1, status.exitstatus

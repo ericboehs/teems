@@ -37,6 +37,13 @@ module Teems
         TEEMS_TRANSCRIPTS_CHANGED_COUNT, TEEMS_TRANSCRIPTS_MARKDOWN_DIR, and
         TEEMS_TRANSCRIPTS_DIR. "post_sync_timeout" (seconds, default 300) bounds it.
         A failing or timed-out command is reported but does not fail the sync.
+
+        SKIP LIST:
+        Set "transcripts": {"skip": [...]} to never fetch some meetings, such as
+        recordings your account can't read. A string skips every meeting whose
+        subject contains it (case-insensitive); {"subject": "...", "date":
+        "YYYY-MM-DD"} skips only that day's meeting. Skipped meetings are logged
+        and do not fail the sync.
       HELP
 
       OPTION_HANDLERS = {
@@ -441,6 +448,34 @@ module Teems
       end
     end
 
+    # Meetings the user chose never to fetch, from "transcripts": {"skip": [...]}
+    class TranscriptSkipList
+      # One rule: a lowercase subject fragment and an optional YYYY-MM-DD ('' means every day)
+      Rule = Data.define(:part, :date) do
+        def matches?(text, day) = text.include?(part) && ['', day].include?(date)
+      end
+
+      def initialize(rules)
+        @rules = (rules.is_a?(Array) ? rules : []).filter_map { |rule| normalize(rule) }
+      end
+
+      # subject: the meeting's subject; day: its date as YYYY-MM-DD
+      def skip?(subject, day)
+        text = subject.downcase
+        @rules.any? { |rule| rule.matches?(text, day) }
+      end
+
+      private
+
+      def normalize(rule)
+        rule = { 'subject' => rule } if rule.is_a?(String)
+        return unless rule.is_a?(Hash)
+
+        part = rule['subject'].to_s.strip.downcase
+        Rule.new(part: part, date: rule['date'].to_s) unless part.empty?
+      end
+    end
+
     # Local manifest and replay engine. Never transfers transcripts to another machine.
     class TranscriptSyncEngine
       include TranscriptSyncFiles
@@ -452,7 +487,7 @@ module Teems
       INITIAL_LOOKBACK = 30
 
       def initialize(options, output, hook: {})
-        @options = options
+        @options = options.merge(skip: TranscriptSkipList.new(hook['skip']))
         @output = output
         @paths = TranscriptPaths.from_env
         @hook = TranscriptPostSyncHook.new(hook, paths: @paths, output: output, quiet: options[:quiet])
@@ -480,6 +515,11 @@ module Teems
 
       def failure(message)
         @output.error(message)
+      end
+
+      def skipped_meeting?(meeting)
+        log meeting.status_line('skipped (transcripts.skip)')
+        true
       end
 
       def dates_to_scan(manifest)
@@ -511,7 +551,9 @@ module Teems
 
       def scan_date(date, manifest)
         results = calendar_events(date).map do |event|
-          sync_event(TranscriptMeeting.new(date: date, event: event), manifest)
+          meeting = TranscriptMeeting.new(date: date, event: event)
+          skip = @options[:skip].skip?(meeting.name, date.iso8601)
+          skip ? skipped_meeting?(meeting) : sync_event(meeting, manifest)
         end
         results.all?
       rescue StandardError => e

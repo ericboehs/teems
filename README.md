@@ -210,6 +210,21 @@ To refresh that index automatically, set a post-sync command in `~/.config/teems
 
 The command runs via `sh -c` only after a sync writes or regenerates Markdown; not on `--dry-run`, when nothing changed, or with `--no-post-sync`. It receives `TEEMS_TRANSCRIPTS_CHANGED` (newline-separated Markdown paths), `TEEMS_TRANSCRIPTS_CHANGED_COUNT`, `TEEMS_TRANSCRIPTS_MARKDOWN_DIR`, and `TEEMS_TRANSCRIPTS_DIR`, and is killed after `post_sync_timeout` seconds (default 300). A failure or timeout prints a warning but does not change the sync's exit code.
 
+To never fetch some meetings (for example, recordings your account can't read, which otherwise fail every run), list them under `skip`:
+
+```json
+{
+  "transcripts": {
+    "skip": [
+      "Code Yellow Review",
+      { "subject": "Daily IT Stand-Up", "date": "2026-11-03" }
+    ]
+  }
+}
+```
+
+A string skips every meeting whose subject contains it (case-insensitive); an object with a `date` skips only that day's meeting. Skipped meetings are logged as `skipped (transcripts.skip)` and don't fail the sync.
+
 ### People
 
 ```bash
