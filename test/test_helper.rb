@@ -359,8 +359,13 @@ module Teems
         record_and_respond(path, {})
       end
 
-      def delete(_endpoint, path, account:)
-        @calls << { method: :delete, path: path, account: account }
+      def put(_endpoint, path, account:, **)
+        @calls << ({ method: :put, path: path, account: account, ** })
+        record_and_respond(path, {})
+      end
+
+      def delete(_endpoint, path, account:, **)
+        @calls << ({ method: :delete, path: path, account: account, ** })
         @call_count += 1
         check_errors(path)
         nil

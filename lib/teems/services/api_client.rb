@@ -45,22 +45,25 @@ module Teems
       end
     end
 
-    # POST/PATCH request methods, extracted to manage class size
+    # POST/PATCH/PUT/DELETE request methods, extracted to manage class size
     module WriteRequests
-      # options: account:, and optionally body: (sent as JSON) and headers:
-      def post(endpoint_key, path, **options)
-        send_body(Net::HTTP::Post, options.merge(endpoint: endpoint_key, path: path))
-      end
+      VERBS = { post: Net::HTTP::Post, patch: Net::HTTP::Patch, put: Net::HTTP::Put,
+                delete: Net::HTTP::Delete }.freeze
 
-      def patch(endpoint_key, path, **options)
-        send_body(Net::HTTP::Patch, options.merge(endpoint: endpoint_key, path: path))
+      # post(endpoint_key, path, account:, ...) and the rest take optionally body: (sent as
+      # JSON), headers:, and params: (query string). A DELETE may carry a body too: ng.msg names
+      # the reaction to remove in one.
+      VERBS.each do |verb, request_class|
+        define_method(verb) do |endpoint_key, path, **options|
+          send_body(request_class, options.merge(endpoint: endpoint_key, path: path))
+        end
       end
 
       private
 
       def send_body(request_class, request)
         endpoint_key, path, body = request.values_at(:endpoint, :path, :body)
-        req = request_class.new(URI("#{resolve_endpoint(endpoint_key)}#{path}"))
+        req = request_class.new(build_request_uri(resolve_endpoint(endpoint_key), path, request[:params]))
         apply_headers(req, request.fetch(:headers, {}))
         apply_auth(req, request[:account], endpoint_key)
         req.body = JSON.generate(body) if body
@@ -70,6 +73,9 @@ module Teems
 
     # HTTP response handling for API client
     module ResponseHandler
+      # Graph answers sendMail, reply, and forward with 202 and no body; deletes often get 204
+      EMPTY_SUCCESS = [Net::HTTPAccepted, Net::HTTPNoContent].freeze
+
       private
 
       def handle_response(response)
@@ -106,12 +112,13 @@ module Teems
       end
 
       def parse_json_body(response)
-        body = response.body
-        return {} if body.to_s.empty?
-
-        JSON.parse(body)
+        no_content?(response) ? {} : JSON.parse(response.body)
       rescue JSON::ParserError
         raise ApiError, 'Invalid JSON response from Teams API'
+      end
+
+      def no_content?(response)
+        EMPTY_SUCCESS.any? { |klass| response.is_a?(klass) } || response.body.to_s.strip.empty?
       end
     end
 
@@ -172,15 +179,6 @@ module Teems
         apply_headers(req, options.fetch(:headers, {}))
         apply_auth(req, account, endpoint_key)
         run_request(path, get_http_for_endpoint(endpoint_key)) { |http| http.request(req) }
-      end
-
-      def delete(endpoint_key, path, account:)
-        uri = URI("#{resolve_endpoint(endpoint_key)}#{path}")
-        run_request(path, get_http_for_endpoint(endpoint_key)) do |http|
-          req = Net::HTTP::Delete.new(uri)
-          apply_auth(req, account, endpoint_key)
-          http.request(req)
-        end
       end
 
       private

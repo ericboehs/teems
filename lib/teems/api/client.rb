@@ -28,12 +28,17 @@ module Teems
         @api.patch(endpoint, path, account: @account, **)
       end
 
+      def put(path, **)
+        @api.put(endpoint, path, account: @account, **)
+      end
+
       def post_to(target_endpoint, request)
         @api.post(target_endpoint, request[:path], account: @account, body: request[:body])
       end
 
-      def delete(path)
-        @api.delete(endpoint, path, account: @account)
+      # options: body:, params:, and headers:, as for post
+      def delete(path, **)
+        @api.delete(endpoint, path, account: @account, **)
       end
 
       # The items of a Graph collection from its first response, following @odata.nextLink
