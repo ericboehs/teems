@@ -7,6 +7,24 @@ require 'openssl'
 
 module Teems
   module Services
+    # The error and AADSTS codes of a failed Entra token response (never its description)
+    module OidcError
+      SPA_LIMIT_CODE = 700_084
+
+      def self.parse(body)
+        fields(JSON.parse(body.to_s))
+      rescue JSON::ParserError
+        [nil, []]
+      end
+
+      def self.fields(data)
+        return [nil, []] unless data.is_a?(Hash)
+
+        error = data['error']
+        [(error if error.is_a?(String)), Array(data['error_codes']).grep(Integer)]
+      end
+    end
+
     # OIDC refresh: exchange refresh_token for new access tokens via Entra ID
     module OidcRefresh
       OIDC_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/%s/oauth2/v2.0/token'
@@ -78,8 +96,15 @@ module Teems
       end
 
       def log_oidc_failure(response)
-        log("OIDC token request failed: HTTP #{response.code}")
+        error, codes = OidcError.parse(response.body)
+        detail = [error, *codes.map { |code| "AADSTS#{code}" }].compact.join(' ')
+        log("OIDC token request failed: HTTP #{response.code}#{" #{detail}" unless detail.empty?}")
+        warn_spa_limit if codes.include?(OidcError::SPA_LIMIT_CODE)
         nil
+      end
+
+      def warn_spa_limit
+        @output&.warn('Teams web token hit its 24 h limit (AADSTS700084); sign in again')
       end
 
       def oidc_token_uri

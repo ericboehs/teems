@@ -348,7 +348,42 @@ module TokenRefresherTests
       end
     end
 
+    def test_failure_logs_error_and_aadsts_codes_without_the_description
+      err = StringIO.new
+      output = Teems::Formatters::Output.new(io: StringIO.new, err: err, color: false, mode: :verbose)
+      body = { error: 'invalid_grant', error_description: 'secret-ish trace 1234',
+               error_codes: [70_008] }.to_json
+      with_temp_config { build_exposed_request(output: output).log_oidc_failure(failure(body)) }
+      assert_includes err.string, 'OIDC token request failed: HTTP 400 invalid_grant AADSTS70008'
+      refute_includes err.string, 'trace 1234'
+      refute_includes err.string, '24 h limit'
+    end
+
+    def test_spa_limit_is_reported_as_the_24_hour_limit
+      err = StringIO.new
+      output = Teems::Formatters::Output.new(io: StringIO.new, err: err, color: false)
+      body = { error: 'invalid_grant', error_codes: [700_084] }.to_json
+      with_temp_config { build_exposed_request(output: output).log_oidc_failure(failure(body)) }
+      assert_includes err.string, 'Teams web token hit its 24 h limit (AADSTS700084); sign in again'
+    end
+
+    def test_unparseable_body_logs_only_the_status
+      err = StringIO.new
+      output = Teems::Formatters::Output.new(io: StringIO.new, err: err, color: false, mode: :verbose)
+      %w[<html> [1] {"error":5,"error_codes":["x"]}].each do |body|
+        with_temp_config { build_exposed_request(output: output).log_oidc_failure(failure(body)) }
+      end
+      assert_equal 3, err.string.scan(/OIDC token request failed: HTTP 400$/).size
+    end
+
     private
+
+    def failure(body)
+      response = Net::HTTPResponse::CODE_TO_OBJ['400'].new('1.1', '400', 'Bad Request')
+      response.instance_variable_set(:@body, body)
+      response.instance_variable_set(:@read, true)
+      response
+    end
 
     def build_exposed_request(output: nil)
       ExposedOidcRequest.new(
