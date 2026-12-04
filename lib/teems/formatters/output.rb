@@ -75,6 +75,10 @@ module Teems
         to_stderr { |err| err.puts(colorize("#{red('Error:')} #{message}")) }
       end
 
+      def plain_error(message)
+        to_stderr { |err| err.puts(message) }
+      end
+
       def warn(message)
         note("#{yellow('Warning:')} #{message}")
       end

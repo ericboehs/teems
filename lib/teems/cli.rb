@@ -40,6 +40,8 @@ module Teems
     include CLIVerbose
 
     ERROR_LABELS = { AuthError => 'Auth error', ApiError => 'API error' }.freeze
+    SIGN_IN_NEEDED_MESSAGE = 'teems: sign-in needed (run: teems auth login)'
+    SIGN_IN_NEEDED_JSON = '{"error":"sign_in_needed"}'
 
     COMMANDS = {
       'activity' => Commands::Activity,
@@ -62,6 +64,8 @@ module Teems
 
     def initialize(argv, output: Formatters::Output.new, runner: nil)
       @argv = argv.dup
+      @no_interactive = @argv.include?('--no-interactive')
+      @argv.delete('--no-interactive')
       @output = output
       @runner_override = runner
     end
@@ -71,6 +75,8 @@ module Teems
       route_command(command_name, args)
     rescue Interrupt
       handle_interrupt
+    rescue SignInNeeded
+      handle_sign_in_needed
     rescue StandardError => e
       handle_error(e)
     end
@@ -120,6 +126,12 @@ module Teems
       130
     end
 
+    def handle_sign_in_needed
+      @output.puts SIGN_IN_NEEDED_JSON if @argv.include?('--json')
+      @output.plain_error(SIGN_IN_NEEDED_MESSAGE)
+      SIGN_IN_NEEDED_EXIT
+    end
+
     def handle_error(error)
       @output.error("Unexpected error: #{error.message}")
       log_path = log_error(error)
@@ -132,6 +144,7 @@ module Teems
       return 1 unless command_class
 
       runner = build_runner
+      runner.disable_interactive if @no_interactive
       execute_command(command_class, args, runner)
     ensure
       runner&.api_client&.close

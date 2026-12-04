@@ -14,6 +14,8 @@ require 'tmpdir'
 require 'json'
 require 'fileutils'
 
+ENV.delete('TEEMS_NO_INTERACTIVE')
+
 # Root namespace for all teems test support code
 module Teems
   # Graph mail payloads: messages, folders, rules, internet headers

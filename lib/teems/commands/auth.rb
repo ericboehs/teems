@@ -36,7 +36,14 @@ module Teems
 
       private
 
+      def refuse_interactive(action)
+        error("#{action} is interactive; run it without --no-interactive or TEEMS_NO_INTERACTIVE")
+        SIGN_IN_NEEDED_EXIT
+      end
+
       def prompt_and_save_tokens
+        return refuse_interactive('auth set-tokens without a file') if runner.no_interactive?
+
         print_token_prompt
         auth_token = prompt_for_token('Auth token (from Authorization: Bearer header or authtoken cookie)')
         return error('Auth token is required') if auth_token.to_s.empty?
@@ -127,9 +134,22 @@ module Teems
       private
 
       def status
+        return display_json_status if @options[:json]
         return display_unauthenticated_status unless token_store.configured?
 
         display_authenticated_status
+      end
+
+      def display_json_status
+        output_json(status_data)
+        0
+      end
+
+      def status_data
+        authenticated = token_store.configured? && token_store.account.is_a?(Models::Account)
+        age = token_store.token_age
+        { authenticated: authenticated, token_age_hours: age && (age / 3600).to_i,
+          sign_in_needed: !authenticated }
       end
 
       def display_authenticated_status
@@ -213,6 +233,8 @@ module Teems
       end
 
       def login
+        return refuse_interactive('auth login') if runner.no_interactive?
+
         print_login_banner
         mode = @options[:certauth] ? :certauth : :default
         tokens = runner.token_extractor(auth_mode: mode).extract
