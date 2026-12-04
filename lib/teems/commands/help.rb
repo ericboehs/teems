@@ -12,7 +12,9 @@ module Teems
       ['meeting', 'View meeting details, chat, transcripts, and recordings'],
       ['transcripts', 'Sync saved meeting transcripts to this machine'],
       ['messages', 'Read messages from a channel or chat'],
-      ['mail', 'Read Outlook mail: list, read, folders, search, sync'],
+      ['send', 'Post a message to a chat or channel'],
+      ['react', 'Add or remove a reaction on a message'],
+      ['mail', 'Outlook mail: list, read, search, sync, triage, send, reply'],
       ['sync', 'Sync chat history locally'],
       ['who', "Look up a user's profile"],
       ['org', 'Show org chart for a user'],
@@ -90,9 +92,12 @@ module Teems
             teems channels                 List all channels
             teems chats                    List recent chats
             teems messages <channel-id>    Read messages from a channel
+            teems send "Project" "Done!"   Post to a chat (shows it and asks first)
+            teems react <chat> <msg> like  React to a message
             teems transcripts sync         Download recent meeting transcripts
             teems mail list --unread       Unread messages in the Inbox
             teems mail read 3f9a2c1b       Read a message from the list
+            teems mail reply 3f9a2c1b Hi   Reply (shows it and asks first)
             teems who                      Show your profile
             teems who john                 Search for a user
             teems org                      Show your org chart
