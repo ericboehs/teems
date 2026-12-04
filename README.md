@@ -29,16 +29,25 @@ gem install teems-*.gem
 
 ```bash
 teems auth login     # Authenticate (headless or Safari)
+teems auth login --helper  # Sign in once in teems' own window; later renewals are silent
 teems auth status    # Check if authenticated
-teems auth status --json  # {"authenticated":true,"token_age_hours":3,"sign_in_needed":false}
+teems auth status --json  # {"authenticated":true,"token_age_hours":3,"sign_in_needed":false,"helper_session":true}
 teems auth logout    # Clear stored tokens
 ```
 
 Tokens refresh automatically when you run commands. If they expire (~24 hours of inactivity), just run `teems auth login` again.
 
+### Silent renewal (`teems auth login --helper`)
+
+teems signs in as the Teams web client, whose refresh tokens Microsoft ends 24 hours after the interactive sign-in however often they are refreshed. A plain `teems auth login` signs in through Safari, so after those 24 hours a new sign-in is needed.
+
+Run `teems auth login --helper` once instead. It opens a window titled "teems sign-in" (teems' own web view, not Safari) where you sign in with your PIV/CAC or MFA; when Microsoft asks "Stay signed in?" the helper answers Yes. The Microsoft session cookie then lives in the helper's own persistent store, and whenever the stored tokens die teems first asks for new ones silently (hidden, `prompt=none`, up to 20 seconds, no window, no PIN, no Safari). Because it is not interactive, that silent renewal also runs under `TEEMS_NO_INTERACTIVE`. Closing the window cancels the sign-in.
+
+What it cannot beat: your organization's session policy. When a Conditional Access sign-in frequency policy (or a revoked or expired session) requires a fresh sign-in, Microsoft answers the silent request with `login_required`; teems then falls back to Safari, or exits 3 under `TEEMS_NO_INTERACTIVE`. Run with `-v` to see the AADSTS code (for example `AADSTS50058` no session, `AADSTS70044` or `AADSTS50133` session expired or revoked), and run `teems auth login --helper` again. `auth status --json` reports `helper_session`: `true` after the last silent or window sign-in worked, `false` after Microsoft refused one, `null` if the helper has not signed in.
+
 ### Unattended use (pollers, launchd, cron)
 
-Set `TEEMS_NO_INTERACTIVE=1` (`true` and `yes` work too) or pass `--no-interactive` and teems never signs in on its own: the silent HTTP refreshes still run, with 5 second timeouts, but the headless helper, AppleScript and Safari never do. When a new sign-in is needed the command exits 3 and prints `teems: sign-in needed (run: teems auth login)` on stderr; with `--json`, stdout holds only `{"error":"sign_in_needed"}`. `teems auth login` refuses to run in this mode.
+Set `TEEMS_NO_INTERACTIVE=1` (`true` and `yes` work too) or pass `--no-interactive` and teems never signs in on its own: the silent HTTP refreshes still run, with 5 second timeouts, and so does the silent helper renewal above (no window, no prompt), but the sign-in window, AppleScript and Safari never do. When a new sign-in is needed the command exits 3 and prints `teems: sign-in needed (run: teems auth login)` on stderr; with `--json`, stdout holds only `{"error":"sign_in_needed"}`. `teems auth login` refuses to run in this mode.
 
 ### Exit codes
 

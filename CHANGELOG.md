@@ -3,9 +3,13 @@
 ## [Unreleased]
 
 ### Added
-- `TEEMS_NO_INTERACTIVE=1` (or `true`/`yes`) and the global `--no-interactive` flag, for pollers, launchd and cron: teems never signs in on its own. The silent HTTP refreshes still run, with 5 second timeouts, but the headless helper, AppleScript and Safari never do, and `teems auth login` refuses. When a sign-in is needed the command exits 3 and prints `teems: sign-in needed (run: teems auth login)` on stderr, and with `--json` stdout holds only `{"error":"sign_in_needed"}`. Other errors still exit 1; the exit codes are in the README and `teems help`.
+- `teems auth login --helper` signs in once in a "teems sign-in" window (teems' own web view, not Safari), with the PIV/CAC or MFA, answering "Stay signed in?" with Yes. The helper keeps that Microsoft session in its own persistent store, so when the stored tokens die (Microsoft ends the Teams web client's refresh tokens 24 hours after a sign-in) teems renews them silently, hidden and with `prompt=none`, before trying anything else. The silent renewal never shows a window and also runs under `TEEMS_NO_INTERACTIVE`; when Microsoft wants a new sign-in (for example a sign-in frequency policy, which this cannot beat) it gives up at once and teems exits 3 there, or falls back to Safari otherwise. `-v` shows the AADSTS code, and `auth status --json` adds `helper_session` (`true`, `false` or `null`).
+- `TEEMS_NO_INTERACTIVE=1` (or `true`/`yes`) and the global `--no-interactive` flag, for pollers, launchd and cron: teems never signs in on its own. The silent HTTP refreshes still run, with 5 second timeouts, and so does the silent helper renewal, but the old headless helper attempt, AppleScript and Safari never do, and `teems auth login` refuses. When a sign-in is needed the command exits 3 and prints `teems: sign-in needed (run: teems auth login)` on stderr, and with `--json` stdout holds only `{"error":"sign_in_needed"}`. Other errors still exit 1; the exit codes are in the README and `teems help`.
 - `teems auth status --json` prints `{"authenticated":bool,"token_age_hours":n,"sign_in_needed":bool}`.
 - A failed token refresh logs the Entra error and its `AADSTS` codes under `--verbose` (never the description), and `AADSTS700084` warns "Teams web token hit its 24 h limit (AADSTS700084); sign in again": the Teams web client is a single-page app, so its refresh tokens stop 24 hours after the interactive sign-in however often they are refreshed.
+
+### Changed
+- The headless token helper keeps its cookies in a named, persistent store (fixed id) instead of the per-process default store, so its session survives teems recompiling it. Before a sign-in teems now tries the helper with `prompt=none` (up to 20 seconds); when Microsoft answers `login_required` it skips the old 15 second hidden attempt and goes straight to Safari. The Safari sign-in itself is unchanged.
 
 ## [0.8.0] - 2026-10-28
 
