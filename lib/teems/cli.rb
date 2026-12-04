@@ -53,6 +53,8 @@ module Teems
       'meet' => Commands::Meet,
       'transcripts' => Commands::Transcripts,
       'messages' => Commands::Messages,
+      'send' => Commands::Send,
+      'react' => Commands::React,
       'mail' => Commands::Mail,
       'sync' => Commands::Sync,
       'who' => Commands::Who,
