@@ -315,7 +315,8 @@ class TokenExtractor: NSObject, WKNavigationDelegate, NSWindowDelegate {
         case .silent:
             detectLoginPage()
         case .interactive:
-            autoClickKMSI()
+            // idSIButton9 is also "Next" and "Sign in": only answer the "Stay signed in?" page
+            autoClickKMSI(onlyOnKMSIPage: true)
         case .headless:
             loginPageCount += 1
             autoClickKMSI()
@@ -475,9 +476,12 @@ class TokenExtractor: NSObject, WKNavigationDelegate, NSWindowDelegate {
 
     // MARK: - Auto-click "Stay signed in?"
 
-    private func autoClickKMSI() {
+    private func autoClickKMSI(onlyOnKMSIPage: Bool = false) {
         webView.evaluateJavaScript("""
             (function() {
+                var kmsi = document.getElementById('KmsiCheckboxField') ||
+                           document.querySelector('input[name=DontShowAgain]');
+                if (\(onlyOnKMSIPage) && !kmsi) { return null; }
                 var btn = document.getElementById('idSIButton9');
                 if (btn) { btn.click(); return 'clicked'; }
                 return null;

@@ -31,7 +31,8 @@ class TokenHelperSourceTest < Minitest::Test
     assert_includes SOURCE, 'window.title = "teems sign-in"'
     assert_includes SOURCE, 'app.setActivationPolicy(.regular)'
     assert_match(/func windowWillClose.*?printJSON\(\["error": "cancelled"\]\)\n\s+exit\(1\)/m, SOURCE)
-    assert_includes SOURCE, "case .interactive:\n            autoClickKMSI()"
+    assert_match(/case \.interactive:\n.*\n\s+autoClickKMSI\(onlyOnKMSIPage: true\)/, SOURCE)
+    assert_includes SOURCE, "if (\\(onlyOnKMSIPage) && !kmsi) { return null; }"
   end
 
   def test_timeouts_match_the_ruby_side
