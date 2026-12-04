@@ -5,7 +5,7 @@ module Teems
     # `teems mail --help`
     module MailHelp
       TEXT = <<~HELP
-        teems mail - Read and triage Outlook mail via Microsoft Graph (never sends)
+        teems mail - Read, triage, and send Outlook mail via Microsoft Graph
 
         USAGE:
           teems mail list [folder] [count]              Newest messages (alias: recent)
@@ -30,6 +30,20 @@ module Teems
           conversation (not what sits in Sent Items, Drafts, Deleted Items, or Junk Email)
           and is confirmed the same way.
 
+        SENDING (previewed, then asks; --yes skips the question, --dry-run sends nothing):
+          teems mail send --to ADDR --subject TEXT [<body>]   Send a new message
+          teems mail draft [--to ADDR] [--subject TEXT] [<body>]
+                                                        Save a new message in Drafts (sends nothing)
+          teems mail reply <id> [<body>]                Reply to the sender
+          teems mail reply-all <id> [<body>]            Reply to the sender and everyone else on it
+          teems mail forward <id> --to ADDR [<body>]    Forward with an optional comment
+
+          --to, --cc, and --bcc repeat and take comma-separated lists. --stdin reads the
+          body from standard input (then --yes or --dry-run is needed, as without a
+          terminal). --html sends an HTML body. --draft saves a reply or forward in Drafts
+          instead of sending it. The preview shows the recipients (for a reply, from the
+          original message), the subject, and the body before you are asked.
+
         RULES (Inbox rules, applied by Exchange as mail arrives):
           teems mail rules                              List them in order (alias: rules list)
           teems mail rules add <name> <conditions> <actions>
@@ -47,16 +61,21 @@ module Teems
         OPTIONS:
           --unread          list, triage --folder: only unread messages
           --flagged         list, triage --folder: only flagged messages
-          --html            read: print the raw HTML body
+          --html            read: print the raw HTML body; send/reply/forward: the body is HTML
           --decrypt         read, thread --full: open S/MIME encrypted mail with your PIV card (asks for the PIN)
           --full            thread: print every message as read does
           --thread          triage: act on the named messages' whole conversations
           --folder NAME     search: limit to a folder; sync: folder to sync (repeatable)
           --search QUERY    triage: act on the messages a KQL search finds
           --to FOLDER       move: destination folder
+          --to ADDR         send, draft, forward: recipient (repeatable, or a,b,c)
+          --cc/--bcc ADDR   send, draft: copy and blind-copy recipients (repeatable)
+          --subject TEXT    send, draft: subject line
+          --stdin           send, draft, reply, forward: read the body from standard input
+          --draft           reply, reply-all, forward: save in Drafts, do not send
           --due DATE        flag: due date (YYYY-MM-DD, today, tomorrow, or a weekday)
-          --dry-run         triage: list what would change, change nothing
-          -y, --yes         triage: act on a selection without asking
+          --dry-run         triage: list what would change; sending: preview, send nothing
+          -y, --yes         triage: act on a selection without asking; sending: send without asking
           --tsv             list/search/folders/thread: tab-separated output with full IDs
           -n, --limit N     list: count (default 20); search: max results (default 20)
           --json            JSON output

@@ -92,8 +92,13 @@ module Teems
         send(handler)
       end
 
+      # --subject also names a new message's subject (mail send, mail draft)
       def misplaced_rule_options?
-        positional_args.first(2) != %w[rules add] && MailRuleOptions::KEYS.any? { |key| @options.key?(key) }
+        action = positional_args.first(2)
+        return false if action == %w[rules add]
+
+        keys = %w[send draft].include?(action.first) ? MailRuleOptions::KEYS - [:subject] : MailRuleOptions::KEYS
+        keys.any? { |key| @options.key?(key) }
       end
 
       def list_rules

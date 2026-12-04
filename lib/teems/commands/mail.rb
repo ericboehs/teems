@@ -112,8 +112,8 @@ module Teems
       end
     end
 
-    # Outlook mail via Microsoft Graph: list, read, folders, search, local sync, and triage
-    # (read state, flags, and moves). Nothing sends mail.
+    # Outlook mail via Microsoft Graph: list, read, folders, search, local sync, triage (read
+    # state, flags, and moves), and sending (send, reply, reply-all, forward, drafts; see MailSending)
     class Mail < Base
       include MailReading
       include MailDecrypting
@@ -121,6 +121,7 @@ module Teems
       include MailSyncing
       include MailTriage
       include MailRules
+      include MailSending
       include Confirmation
       include Support::Timezone
 
@@ -129,16 +130,17 @@ module Teems
       SUBCOMMANDS = {
         'list' => :list_messages, 'recent' => :list_messages, 'read' => :read_message, 'thread' => :show_thread,
         'open' => :open_message, 'folders' => :list_folders, 'search' => :search_messages, 'sync' => :sync_mail,
-        **MailTriage::ACTIONS.transform_values { :triage }, 'rules' => :mail_rules
+        **MailTriage::ACTIONS.transform_values { :triage }, 'rules' => :mail_rules, **MailSending::SUBCOMMANDS
       }.freeze
 
       FLAGS = { '--unread' => :unread, '--flagged' => :flagged, '--html' => :html, '--tsv' => :tsv,
                 '--attachments' => :attachments, '--no-login' => :no_login, '--dry-run' => :dry_run,
                 '--yes' => :yes, '-y' => :yes, '--decrypt' => :decrypt,
-                '--full' => :full, '--thread' => :thread, '--print' => :print, **MailRuleOptions::FLAGS }.freeze
+                '--full' => :full, '--thread' => :thread, '--print' => :print, '--stdin' => :stdin,
+                '--draft' => :draft, **MailRuleOptions::FLAGS }.freeze
       VALUES = { '--since' => :since, '--dir' => :dir, '--folder' => :folders, '--search' => :search,
-                 '--to' => :to, '--due' => :due, **MailRuleOptions::VALUES }.freeze
-      REPEATABLE = [:folders, *MailRuleOptions::REPEATABLE].freeze
+                 '--to' => :to, '--cc' => :cc, '--bcc' => :bcc, '--due' => :due, **MailRuleOptions::VALUES }.freeze
+      REPEATABLE = [:folders, :to, :cc, :bcc, *MailRuleOptions::REPEATABLE].freeze
 
       def initialize(args, runner:)
         @options = {}
@@ -170,8 +172,8 @@ module Teems
         store_value(key, pending.shift.to_s)
       end
 
-      # --folder repeats (sync takes several), as do rule conditions and categories; other
-      # values keep the last one given
+      # --folder repeats (sync takes several), as do --to/--cc/--bcc, rule conditions, and
+      # categories; other values keep the last one given
       def store_value(key, value)
         REPEATABLE.include?(key) ? (@options[key] ||= []) << value : @options[key] = value
       end
@@ -181,6 +183,7 @@ module Teems
       private
 
       def run_authenticated(handler)
+        prepare_sending if MailSending::SUBCOMMANDS.value?(handler)
         auth = require_auth
         return auth if auth
 

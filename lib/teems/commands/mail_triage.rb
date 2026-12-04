@@ -159,7 +159,7 @@ module Teems
       end
 
       def move_destination
-        name = @options[:to] or raise Error, 'Usage: teems mail move <id>... --to <folder>'
+        name = move_folder_name or raise Error, 'Usage: teems mail move <id>... --to <folder>'
         mail_folders.resolve_id(name)
       end
 
@@ -232,8 +232,11 @@ module Teems
       end
 
       def triage_phrase(index, count)
-        format(ACTIONS.fetch(triage_action)[index], count: count_text(count), folder: @options[:to])
+        format(ACTIONS.fetch(triage_action)[index], count: count_text(count), folder: move_folder_name)
       end
+
+      # --to repeats for mail send; a move goes to the last folder given
+      def move_folder_name = @options[:to]&.last
 
       def count_text(count) = count == 1 ? '1 message' : "#{count} messages"
     end
