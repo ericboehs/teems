@@ -48,17 +48,34 @@ module SafariJsRunnerTests
       assert_equal 'ok', runner.execute_js("hello \"world\"\nnewline")
     end
 
+    # The real wrapper with osascript faked: tests never run AppleScript for real
     def test_real_run_applescript_with_bad_script
-      runner = Teems::Services::SafariJsRunner.new
-      result = runner.send(:run_applescript, 'return "hello"')
-      # On macOS with osascript: returns "hello"; on CI: returns nil
-      assert_includes [nil, 'hello'], result
+      result = with_fake_osascript(["hello\n", '', fake_status(true)]) do |runner|
+        runner.send(:run_applescript, 'return "hello"')
+      end
+      assert_equal 'hello', result
     end
 
     def test_real_run_applescript_failure_returns_nil
-      runner = Teems::Services::SafariJsRunner.new
-      result = runner.send(:run_applescript, 'this is not valid applescript syntax !!!')
+      result = with_fake_osascript(['', 'syntax error', fake_status(false)]) do |runner|
+        runner.send(:run_applescript, 'this is not valid applescript syntax !!!')
+      end
       assert_nil result
+    end
+
+    def with_fake_osascript(response)
+      calls = []
+      fake = lambda { |*command|
+        calls << command.first
+        response
+      }
+      result = Teems::Support::Subprocess.stub(:capture3, fake) { yield Teems::Services::SafariJsRunner.new }
+      assert_equal ['osascript'], calls
+      result
+    end
+
+    def fake_status(success)
+      Object.new.tap { |status| status.define_singleton_method(:success?) { success } }
     end
 
     def test_log_with_output

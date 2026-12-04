@@ -16,6 +16,8 @@ require 'fileutils'
 
 ENV.delete('TEEMS_NO_INTERACTIVE')
 
+require_relative 'subprocess_guard'
+
 # Root namespace for all teems test support code
 module Teems
   # Graph mail payloads: messages, folders, rules, internet headers
