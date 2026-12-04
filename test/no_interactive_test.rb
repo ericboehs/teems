@@ -173,6 +173,12 @@ module NoInteractiveTests
   class AuthTest < Minitest::Test
     include Harness
 
+    def test_help_documents_the_flag_and_exit_codes
+      with_temp_config { assert_equal 0, run_cli(%w[help]) }
+      assert_includes @out.string, '--no-interactive'
+      assert_includes @out.string, '3 sign-in needed'
+    end
+
     def test_auth_login_refuses
       runner = dead_token_runner
       runner.define_singleton_method(:token_extractor) { |**| raise 'must not build an extractor' }

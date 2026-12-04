@@ -67,7 +67,11 @@ module Teems
             -v, --verbose          Show debug output
             -q, --quiet            Suppress output
             --json                 Output as JSON (where supported)
+            --no-interactive       Never sign in interactively (also TEEMS_NO_INTERACTIVE=1)
             -h, --help             Show help
+
+          #{output.bold('EXIT CODES:')}
+            0 success, 1 error, 3 sign-in needed (no-interactive mode only), 130 interrupted
         OPTIONS
       end
 

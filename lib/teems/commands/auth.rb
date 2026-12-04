@@ -11,7 +11,7 @@ module Teems
       ACTIONS:
         login       Authenticate via Safari (opens browser)
         logout      Remove stored tokens
-        status      Show current authentication status
+        status      Show current authentication status (--json for scripts)
         manual      Show manual token extraction instructions
         set-tokens  Manually enter tokens from browser
 
