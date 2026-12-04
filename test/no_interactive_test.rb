@@ -34,14 +34,29 @@ module NoInteractiveTests
     def dead_token_runner(store: mock_token_store(account: mock_account))
       api = MockApiClient.new
       api.stub_error('', Teems::ApiError.new('Invalid token', status_code: 401))
-      Teems::Runner.new(output: output, token_store: store, api_client: api)
+      spied_runner(api, store)
+    end
+
+    def spied_runner(api, store = mock_token_store(account: mock_account))
+      runner = Teems::Runner.new(output: output, token_store: store, api_client: api)
+      build = runner.method(:token_extractor)
+      count = -> { (@spawns += 1) && false }
+      runner.define_singleton_method(:token_extractor) do |**opts|
+        build.call(**opts).tap do |extractor|
+          extractor.define_singleton_method(:sleep) { |*| count.call }
+          extractor.define_singleton_method(:system) { |*, **| count.call }
+        end
+      end
+      runner
     end
 
     def run_cli(argv, runner: dead_token_runner)
+      without_spawning { Teems::CLI.new(argv, output: output, runner: runner).run }
+    end
+
+    def without_spawning(&)
       spawn_counter = ->(*) { (@spawns += 1) && raise(IOError, 'helper spawned') }
-      Teems::Support::Subprocess.stub(:capture3, spawn_counter) do
-        Teems::CLI.new(argv, output: output, runner: runner).run
-      end
+      Teems::Support::Subprocess.stub(:capture3, spawn_counter, &)
     end
 
     def assert_sign_in_needed(result, json: true)
@@ -104,8 +119,7 @@ module NoInteractiveTests
     end
 
     def test_sync_does_not_swallow_it_per_chat
-      runner = Teems::Runner.new(output: output, token_store: mock_token_store(account: mock_account),
-                                 api_client: per_chat_rejecting_api)
+      runner = spied_runner(per_chat_rejecting_api)
       with_temp_config { assert_sync_stopped(run_cli(%w[sync --no-interactive], runner: runner)) }
     end
 
@@ -116,7 +130,7 @@ module NoInteractiveTests
     def test_silent_refresh_still_runs
       api = MockApiClient.new
       api.stub_transient_error('', Teems::ApiError.new('Invalid token', status_code: 401))
-      runner = Teems::Runner.new(output: output, token_store: mock_token_store(account: mock_account), api_client: api)
+      runner = spied_runner(api)
       runner.define_singleton_method(:refresh_tokens) { true }
 
       with_temp_config { assert_equal 0, run_cli(%w[chats --json --no-interactive], runner: runner) }
@@ -126,7 +140,7 @@ module NoInteractiveTests
     def test_other_errors_keep_their_exit_code
       api = MockApiClient.new
       api.stub_error('', Teems::ApiError.new('HTTP 500', status_code: 500))
-      runner = Teems::Runner.new(output: output, token_store: mock_token_store(account: mock_account), api_client: api)
+      runner = spied_runner(api)
 
       with_temp_config { assert_equal 1, run_cli(%w[chats --json --no-interactive], runner: runner) }
       refute_includes @err.string, 'sign-in needed'
@@ -233,7 +247,7 @@ module NoInteractiveTests
     def test_token_extractor_is_unattended
       runner = dead_token_runner.tap(&:disable_interactive)
 
-      assert_raises(Teems::SignInNeeded) { runner.token_extractor.extract }
+      without_spawning { assert_raises(Teems::SignInNeeded) { runner.token_extractor.extract } }
       assert_equal 0, @spawns
     end
   end
