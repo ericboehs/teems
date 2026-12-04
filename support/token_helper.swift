@@ -2,20 +2,79 @@ import Foundation
 import WebKit
 import Security
 import CommonCrypto
+import AppKit
 
-// Headless WKWebView token extractor for Microsoft Teams
+// WKWebView token extractor for Microsoft Teams
 // Uses OAuth2 implicit flow with redirect interception (inspired by fossteams/teams-token)
 // Optional certificate auth from macOS Keychain for TLS client auth
 // Outputs JSON to stdout, logs to stderr
-// Exit codes: 0 = success, 1 = error, 2 = needs Safari
+//
+// Modes:
+//   (default)      hidden, 90 s timeout, falls back to Safari (exit 2) when stuck
+//   --interactive  a real "teems sign-in" window for CAC/PIN/MFA and "Stay signed in?";
+//                  the Microsoft session cookie lands in the helper's own data store
+//   --silent       hidden, prompt=none on every authorize request, 20 s timeout; never
+//                  shows a window and exits 4 as soon as Entra wants any interaction
+//
+// Exit codes: 0 = success, 1 = error (or {"error":"cancelled"} when the sign-in window
+// is closed), 2 = needs Safari, 4 = login_required ({"error":"login_required","aadsts":"..."})
 
 let TEAMS_APP_ID = "5e3ce6c0-2b1f-4285-8d4b-75ee78787346"
 let SKYPE_RESOURCE = "https://api.spaces.skype.com"
 let GRAPH_RESOURCE = "https://graph.microsoft.com"
 let REDIRECT_URI = "https://teams.microsoft.com/go"
 
-class TokenExtractor: NSObject, WKNavigationDelegate {
+// Fixed identifier of the helper's persistent website data store. A bare CLI binary has no
+// bundle id, so WKWebsiteDataStore.default() keys its data on the process name; a named
+// store with a constant UUID keeps the Entra session cookie (ESTSAUTHPERSISTENT) across
+// runs and across recompiles of this file. Never change this UUID: doing so signs the
+// helper out.
+let HELPER_STORE_ID = UUID(uuidString: "3B0C1F7A-6E2D-4C8B-9A51-7E35D2B4C0A1")!
+
+enum HelperMode {
+    case headless, interactive, silent
+
+    var defaultTimeout: Int {
+        switch self {
+        case .headless: return 90
+        case .interactive: return 600
+        case .silent: return 20
+        }
+    }
+
+    // The sign-in window must leave time for CAC/PIN and MFA prompts
+    func clampTimeout(_ seconds: Int) -> Int {
+        self == .interactive ? max(seconds, 300) : seconds
+    }
+}
+
+// Errors Entra returns on the redirect when prompt=none cannot be satisfied silently
+let SILENT_LOGIN_ERRORS: Set<String> = ["login_required", "interaction_required", "consent_required"]
+
+func helperDataStore() -> WKWebsiteDataStore {
+    if #available(macOS 14.0, *) {
+        return WKWebsiteDataStore(forIdentifier: HELPER_STORE_ID)
+    }
+    return WKWebsiteDataStore.default()
+}
+
+func helperStoreDescription() -> String {
+    if #available(macOS 14.0, *) { return "named store \(HELPER_STORE_ID.uuidString)" }
+    return "default store (macOS < 14)"
+}
+
+// First AADSTS error code in a string, e.g. "AADSTS50058"
+func aadstsCode(in text: String?) -> String? {
+    guard let text = text, let range = text.range(of: "AADSTS[0-9]+", options: .regularExpression) else {
+        return nil
+    }
+    return String(text[range])
+}
+
+class TokenExtractor: NSObject, WKNavigationDelegate, NSWindowDelegate {
     private let webView: WKWebView
+    private let mode: HelperMode
+    private var window: NSWindow?
     private let timeoutSeconds: Int
     private var started = Date()
     private var loginPageCount = 0
@@ -37,14 +96,16 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
 
     private let useCertAuth: Bool
 
-    init(timeout: Int, loginHint: String?, tenantId: String?, certAuth: Bool = false) {
-        self.timeoutSeconds = timeout
+    init(mode: HelperMode, timeout: Int, loginHint: String?, tenantId: String?, certAuth: Bool = false) {
+        self.mode = mode
+        self.timeoutSeconds = mode.clampTimeout(timeout)
         self.loginHint = loginHint
         self.tenantId = tenantId
-        self.useCertAuth = certAuth
+        // In the sign-in window a person is there to enter the PIV PIN, so the card is offered
+        self.useCertAuth = certAuth || mode == .interactive
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore.default()
-        self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
+        config.websiteDataStore = helperDataStore()
+        self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
         super.init()
         self.webView.navigationDelegate = self
         self.webView.customUserAgent = Self.safariUA
@@ -52,12 +113,35 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
 
     func run() {
         started = Date()
-        log("Starting OAuth flow...")
+        log("Starting OAuth flow (\(mode), \(helperStoreDescription()), timeout \(timeoutSeconds)s)...")
+        if mode == .interactive { showWindow() }
         authorizeTeams()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeoutSeconds)) { [weak self] in
             self?.fail("Timeout after \(self?.timeoutSeconds ?? 0)s")
         }
+    }
+
+    // MARK: - Sign-in window
+
+    private func showWindow() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "teems sign-in"
+        window.isReleasedWhenClosed = false
+        window.contentView = webView
+        window.delegate = self
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        self.window = window
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        log("Sign-in window closed")
+        printJSON(["error": "cancelled"])
+        exit(1)
     }
 
     // MARK: - OAuth flow
@@ -118,7 +202,7 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
     private func generateCodeChallenge(_ verifier: String) -> String {
         let data = verifier.data(using: .utf8)!
         var hash = [UInt8](repeating: 0, count: 32)
-        data.withUnsafeBytes { CC_SHA256($0.baseAddress, CC_LONG(data.count), &hash) }
+        _ = data.withUnsafeBytes { CC_SHA256($0.baseAddress, CC_LONG(data.count), &hash) }
         return Data(hash).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -136,6 +220,9 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
         ]
         if let resource = resource {
             items.append(URLQueryItem(name: "resource", value: resource))
+        }
+        if mode == .silent {
+            items.append(URLQueryItem(name: "prompt", value: "none"))
         }
         if let hint = loginHint {
             items.append(URLQueryItem(name: "login_hint", value: hint))
@@ -182,11 +269,22 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
 
         // Detect Conditional Access / MDM enrollment redirects (e.g. portal.manage.microsoft.com,
         // workspaceone) that WKWebView can't handle — fall back to Safari immediately.
+        // The sign-in window lets them through (a federated identity provider lives there too),
+        // and silent mode treats them as a sign-in it cannot do.
         if !isAllowedDomain(host) {
-            log("Redirected to \(host) (Conditional Access / MDM?) — Safari required")
-            decisionHandler(.cancel)
-            needsSafari()
-            return
+            switch mode {
+            case .interactive:
+                log("Navigating to \(host)")
+            case .silent:
+                decisionHandler(.cancel)
+                loginRequired(aadsts: nil, reason: "redirected to \(host)")
+                return
+            case .headless:
+                log("Redirected to \(host) (Conditional Access / MDM?) — Safari required")
+                decisionHandler(.cancel)
+                needsSafari()
+                return
+            }
         }
 
         decisionHandler(.allow)
@@ -211,11 +309,39 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let url = webView.url?.absoluteString else { return }
 
-        if url.contains("login.microsoftonline.com") {
+        guard url.contains("login.microsoftonline.com") else { return }
+
+        switch mode {
+        case .silent:
+            detectLoginPage()
+        case .interactive:
+            autoClickKMSI()
+        case .headless:
             loginPageCount += 1
             autoClickKMSI()
             if loginPageCount >= loginPageThreshold {
                 needsSafari()
+            }
+        }
+    }
+
+    // A rendered sign-in, account picker, "Stay signed in?" or AADSTS error page means
+    // prompt=none could not finish silently: exit 4 at once instead of waiting for the timeout
+    private func detectLoginPage() {
+        webView.evaluateJavaScript("""
+            (function() {
+                var sel = 'input[name=loginfmt],input[type=password],#idSIButton9,#tilesHolder,' +
+                          '#otherTileText,#certauth,#idA_PWD_SwitchToCredPicker';
+                var text = document.body ? document.body.innerText : '';
+                var code = text.match(/AADSTS[0-9]+/);
+                return JSON.stringify({ login: !!document.querySelector(sel), aadsts: code ? code[0] : '' });
+            })()
+        """) { result, _ in
+            guard let json = result as? String, let data = json.data(using: .utf8),
+                  let page = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let code = page["aadsts"] as? String ?? ""
+            if (page["login"] as? Bool) == true || !code.isEmpty {
+                self.loginRequired(aadsts: code.isEmpty ? nil : code, reason: "sign-in page rendered")
             }
         }
     }
@@ -237,7 +363,13 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
             let desc = (fragmentParams["error_description"] ?? queryParams["error_description"])?
                 .removingPercentEncoding ?? "unknown"
             log("OAuth error: \(error) — \(desc)")
-            if error == "interaction_required" { needsSafari() } else { fail("OAuth error: \(error)") }
+            if mode == .silent && SILENT_LOGIN_ERRORS.contains(error) {
+                loginRequired(aadsts: aadstsCode(in: desc), reason: error)
+            } else if error == "interaction_required" {
+                needsSafari()
+            } else {
+                fail("OAuth error: \(error)")
+            }
             return
         }
 
@@ -414,23 +546,34 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
         }
     }
 
+    // Prefers an identity on a smart card (the PIV/CAC token), then any keychain identity
     private func findPIVCredential() -> URLCredential? {
-        let query: [String: Any] = [
+        guard let identity = firstIdentity(tokenOnly: true) ?? firstIdentity(tokenOnly: false) else { return nil }
+        return URLCredential(identity: identity, certificates: nil, persistence: .forSession)
+    }
+
+    private func firstIdentity(tokenOnly: Bool) -> SecIdentity? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassIdentity,
             kSecReturnRef as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll
         ]
+        if tokenOnly { query[kSecAttrAccessGroup as String] = kSecAttrAccessGroupToken }
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let identities = result as? [SecIdentity],
-              let identity = identities.first else { return nil }
-
-        return URLCredential(identity: identity, certificates: nil, persistence: .forSession)
+              let identities = result as? [SecIdentity] else { return nil }
+        return identities.first
     }
 
     private func log(_ message: String) {
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
         FileHandle.standardError.write("[\(elapsed)s] \(message)\n".data(using: .utf8)!)
+    }
+
+    private func loginRequired(aadsts: String?, reason: String) {
+        log("Silent sign-in not possible (\(reason)\(aadsts.map { ", \($0)" } ?? ""))")
+        printJSON(["error": "login_required", "aadsts": aadsts ?? ""])
+        exit(4)
     }
 
     private func needsSafari() {
@@ -455,7 +598,8 @@ class TokenExtractor: NSObject, WKNavigationDelegate {
 
 // MARK: - Main
 
-var timeout = 90
+var mode = HelperMode.headless
+var timeout: Int?
 var loginHint: String?
 var tenantId: String?
 var certAuth = false
@@ -465,7 +609,7 @@ while let arg = args.first {
     args = args.dropFirst()
     switch arg {
     case "--timeout":
-        timeout = Int(args.first ?? "") ?? 90
+        timeout = Int(args.first ?? "")
         args = args.dropFirst()
     case "--login-hint":
         loginHint = String(args.first ?? "")
@@ -475,11 +619,23 @@ while let arg = args.first {
         args = args.dropFirst()
     case "--certauth":
         certAuth = true
+    case "--interactive":
+        mode = .interactive
+    case "--silent":
+        mode = .silent
     default:
         break
     }
 }
 
-let extractor = TokenExtractor(timeout: timeout, loginHint: loginHint, tenantId: tenantId, certAuth: certAuth)
-extractor.run()
-RunLoop.main.run()
+let extractor = TokenExtractor(mode: mode, timeout: timeout ?? mode.defaultTimeout,
+                               loginHint: loginHint, tenantId: tenantId, certAuth: certAuth)
+if mode == .interactive {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    extractor.run()
+    app.run()
+} else {
+    extractor.run()
+    RunLoop.main.run()
+}

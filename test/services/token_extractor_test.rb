@@ -21,6 +21,10 @@ module TokenExtractorTests
       nil # Skip headless in tests, always use Safari path
     end
 
+    def renew_silently
+      nil # Skip the silent helper in tests, always use Safari path
+    end
+
     def try_safari_oauth
       nil # Skip Safari OAuth in tests, always use legacy Safari path
     end
@@ -504,7 +508,9 @@ module TokenExtractorTests
     private
 
     def with_helper(response)
-      Teems::Support::Subprocess.stub(:capture3, ->(*_args, **_opts) { response }) { yield HelperOnlyExtractor.new }
+      with_temp_config do
+        Teems::Support::Subprocess.stub(:capture3, ->(*_args, **_opts) { response }) { yield HelperOnlyExtractor.new }
+      end
     end
   end
 

@@ -17,9 +17,14 @@ module Teems
 
       OPTIONS:
         --certauth  Use certificate authentication (requires VPN)
+        --helper    Sign in once in a "teems sign-in" window that keeps its own
+                    Microsoft session; later renewals then happen silently, with no
+                    window or Safari, even under TEEMS_NO_INTERACTIVE, until your
+                    organization's sign-in frequency policy asks for a new sign-in
 
       EXAMPLES:
         teems auth login              # Authenticate (headless or Safari OAuth)
+        teems auth login --helper     # Sign in once for silent renewals (CAC, "Stay signed in?": Yes)
         teems auth login --certauth   # Use cert auth (on VPN)
         teems auth status             # Check if authenticated
         teems auth logout             # Clear stored tokens
@@ -149,7 +154,7 @@ module Teems
         authenticated = token_store.configured? && token_store.account.is_a?(Models::Account)
         age = token_store.token_age
         { authenticated: authenticated, token_age_hours: age && (age / 3600).to_i,
-          sign_in_needed: !authenticated }
+          sign_in_needed: !authenticated, helper_session: Services::HelperSessionMarker.new.state }
       end
 
       def display_authenticated_status
@@ -191,7 +196,8 @@ module Teems
       include AuthStatus
 
       AUTH_OPTIONS = {
-        '--certauth' => ->(opts, _args) { opts[:certauth] = true }
+        '--certauth' => ->(opts, _args) { opts[:certauth] = true },
+        '--helper' => ->(opts, _args) { opts[:helper] = true }
       }.freeze
 
       def initialize(args, runner:)
@@ -234,6 +240,7 @@ module Teems
 
       def login
         return refuse_interactive('auth login') if runner.no_interactive?
+        return helper_login if @options[:helper]
 
         print_login_banner
         mode = @options[:certauth] ? :certauth : :default
@@ -246,6 +253,14 @@ module Teems
         puts 'Safari will open so you can sign in (PIV/CAC or MFA prompts appear there).'
         puts 'Leave this running - it captures the tokens as soon as sign-in completes.'
         puts
+      end
+
+      def helper_login
+        puts 'Opening the "teems sign-in" window...'
+        puts 'Sign in with your PIV/CAC (or MFA). If asked "Stay signed in?", the helper answers Yes,'
+        puts 'which is what lets later renewals happen silently. Closing the window cancels.'
+        puts
+        handle_login_result(runner.token_extractor.extract_interactively)
       end
 
       def handle_login_result(tokens)

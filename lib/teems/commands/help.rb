@@ -79,6 +79,7 @@ module Teems
         <<~EXAMPLES
           #{output.bold('EXAMPLES:')}
             teems auth login               Authenticate via Safari
+            teems auth login --helper      Sign in once; later renewals are silent
             teems auth status              Show authentication status
             teems cal                      List today's calendar events
             teems cal tomorrow             Show tomorrow's events

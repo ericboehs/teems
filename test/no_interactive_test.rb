@@ -2,7 +2,8 @@
 
 require_relative 'test_helper'
 
-# TEEMS_NO_INTERACTIVE / --no-interactive: dead tokens end in exit 3, never in a sign-in
+# TEEMS_NO_INTERACTIVE / --no-interactive: dead tokens end in exit 3, never in a sign-in. The only
+# helper run allowed is --silent (prompt=none, no window); here it answers login_required (exit 4)
 module NoInteractiveTests
   MockApiClient = Teems::TestHelpers::MockApiClient
 
@@ -10,6 +11,9 @@ module NoInteractiveTests
   module Harness
     SIGN_IN_LINE = "teems: sign-in needed (run: teems auth login)\n"
     SIGN_IN_JSON = "{\"error\":\"sign_in_needed\"}\n"
+    FAKE_HELPER = '/fake/token_helper'
+    LOGIN_REQUIRED = ['{"error":"login_required","aadsts":"AADSTS50058"}', '',
+                      Struct.new(:exitstatus).new(4)].freeze
 
     private
 
@@ -23,6 +27,7 @@ module NoInteractiveTests
       @out = StringIO.new
       @err = StringIO.new
       @spawns = 0
+      @silent_runs = []
     end
 
     def teardown
@@ -43,8 +48,8 @@ module NoInteractiveTests
       count = -> { (@spawns += 1) && false }
       runner.define_singleton_method(:token_extractor) do |**opts|
         build.call(**opts).tap do |extractor|
-          extractor.define_singleton_method(:sleep) { |*| count.call }
-          extractor.define_singleton_method(:system) { |*, **| count.call }
+          %i[sleep system].each { |name| extractor.define_singleton_method(name) { |*, **| count.call } }
+          extractor.define_singleton_method(:ensure_helper_binary) { FAKE_HELPER }
         end
       end
       runner
@@ -54,8 +59,13 @@ module NoInteractiveTests
       without_spawning { Teems::CLI.new(argv, output: output, runner: runner).run }
     end
 
+    # The silent helper answers login_required; any other spawn is counted and refused
     def without_spawning(&)
-      spawn_counter = ->(*) { (@spawns += 1) && raise(IOError, 'helper spawned') }
+      spawn_counter = lambda { |*argv|
+        next (@silent_runs << argv) && LOGIN_REQUIRED if argv[0] == FAKE_HELPER && argv[1] == '--silent'
+
+        (@spawns += 1) && raise(IOError, 'helper spawned')
+      }
       Teems::Support::Subprocess.stub(:capture3, spawn_counter, &)
     end
 
@@ -63,13 +73,18 @@ module NoInteractiveTests
       assert_equal 3, result
       assert_equal(json ? SIGN_IN_JSON : '', @out.string)
       assert_equal SIGN_IN_LINE, @err.string
-      assert_equal 0, @spawns
+      assert_only_the_silent_helper_ran
     end
 
     def assert_sync_stopped(result)
       assert_equal 3, result
       assert_equal SIGN_IN_LINE, @err.string
+      assert_only_the_silent_helper_ran
+    end
+
+    def assert_only_the_silent_helper_ran
       assert_equal 0, @spawns
+      assert_equal [[FAKE_HELPER, '--silent', '--timeout', '20']], @silent_runs
     end
   end
 
@@ -89,7 +104,7 @@ module NoInteractiveTests
       with_temp_config { assert_sign_in_needed(run_cli(%w[mail list --unread --json --no-interactive])) }
     end
 
-    def test_mail_no_login_does_not_try_the_silent_helper
+    def test_mail_no_login_tries_only_the_silent_helper
       with_temp_config { assert_sign_in_needed(run_cli(%w[mail list --no-login --json --no-interactive])) }
     end
 
@@ -135,6 +150,7 @@ module NoInteractiveTests
 
       with_temp_config { assert_equal 0, run_cli(%w[chats --json --no-interactive], runner: runner) }
       assert_equal 0, @spawns
+      assert_empty @silent_runs
     end
 
     def test_other_errors_keep_their_exit_code
@@ -149,6 +165,7 @@ module NoInteractiveTests
     def test_default_mode_still_tries_to_sign_in
       with_temp_config { assert_equal 1, run_cli(%w[chats --json]) }
       assert_operator @spawns, :>, 0
+      assert_equal ['--silent'], @silent_runs.map { |argv| argv[1] }.uniq
       refute_includes @err.string, 'sign-in needed'
     end
 
@@ -200,16 +217,16 @@ module NoInteractiveTests
       store.define_singleton_method(:token_age) { 7300 }
 
       with_temp_config { assert_equal 0, run_cli(%w[auth status --json], runner: dead_token_runner(store: store)) }
-      assert_equal({ 'authenticated' => true, 'token_age_hours' => 2, 'sign_in_needed' => false },
-                   JSON.parse(@out.string))
+      assert_equal({ 'authenticated' => true, 'token_age_hours' => 2, 'sign_in_needed' => false,
+                     'helper_session' => nil }, JSON.parse(@out.string))
     end
 
     def test_auth_status_json_when_signed_out
       runner = dead_token_runner(store: mock_unconfigured_store)
 
       with_temp_config { assert_equal 0, run_cli(%w[auth status --json], runner: runner) }
-      assert_equal({ 'authenticated' => false, 'token_age_hours' => nil, 'sign_in_needed' => true },
-                   JSON.parse(@out.string))
+      assert_equal({ 'authenticated' => false, 'token_age_hours' => nil, 'sign_in_needed' => true,
+                     'helper_session' => nil }, JSON.parse(@out.string))
     end
   end
 
@@ -247,8 +264,10 @@ module NoInteractiveTests
     def test_token_extractor_is_unattended
       runner = dead_token_runner.tap(&:disable_interactive)
 
-      without_spawning { assert_raises(Teems::SignInNeeded) { runner.token_extractor.extract } }
-      assert_equal 0, @spawns
+      with_temp_config do
+        without_spawning { assert_raises(Teems::SignInNeeded) { runner.token_extractor.extract } }
+      end
+      assert_only_the_silent_helper_ran
     end
   end
 end

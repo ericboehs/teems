@@ -285,6 +285,7 @@ module Teems
       include TokenExchanger
       include TokenPolling
       include HeadlessExtract
+      include HelperSession
       include SafariOAuth
 
       TEAMS_URL = 'https://teams.microsoft.com'
@@ -295,11 +296,13 @@ module Teems
         @unattended = unattended
       end
 
-      def extract = require_attended && (try_headless_extract || try_safari_oauth || safari_extract)
+      # The silent helper first (allowed unattended), then the attended chain: the old headless
+      # attempt, Safari OAuth and Safari
+      def extract = renew_silently || (require_attended && (attended_headless || try_safari_oauth || safari_extract))
 
-      # Only the headless helper: renews tokens from the cached sign-in session without
+      # Only the silent helper: renews tokens from the helper's own sign-in session without
       # opening Safari or any window, or returns nil when there is no such session
-      def extract_silently = try_headless_extract
+      def extract_silently = renew_silently
 
       def manual_instructions = MANUAL_TOKEN_INSTRUCTIONS
 

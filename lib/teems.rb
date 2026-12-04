@@ -79,6 +79,7 @@ module Teems
     autoload :TokenStore, 'teems/services/token_store'
     autoload :TokenExtractor, 'teems/services/token_extractor'
     autoload :TokenRefresher, 'teems/services/token_refresher'
+    autoload :HelperSessionMarker, 'teems/services/helper_session_marker'
     autoload :CacheStore, 'teems/services/cache_store'
     autoload :FileDownloader, 'teems/services/file_downloader'
     autoload :InlineImageDownloader, 'teems/services/inline_image_downloader'
