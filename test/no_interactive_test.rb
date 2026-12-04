@@ -147,14 +147,8 @@ module NoInteractiveTests
     end
 
     def test_default_mode_still_tries_to_sign_in
-      runner = dead_token_runner
-      logins = 0
-      runner.define_singleton_method(:token_extractor) do |**|
-        Object.new.tap { |extractor| extractor.define_singleton_method(:extract) { (logins += 1) && nil } }
-      end
-
-      with_temp_config { assert_equal 1, run_cli(%w[chats --json], runner: runner) }
-      assert_equal 1, logins
+      with_temp_config { assert_equal 1, run_cli(%w[chats --json]) }
+      assert_operator @spawns, :>, 0
       refute_includes @err.string, 'sign-in needed'
     end
 

@@ -57,6 +57,15 @@ class TokenExtractorUnattendedTest < Minitest::Test
     assert_empty extractor.calls
   end
 
+  def test_safari_paths_are_gated_even_when_the_helper_is_skipped
+    extractor = unattended
+    extractor.define_singleton_method(:try_headless_extract) { (@calls << :headless) && nil }
+
+    without_spawning { assert_raises(Teems::SignInNeeded) { extractor.extract } }
+    assert_empty extractor.calls
+    assert_equal 0, @spawns
+  end
+
   def test_attended_extractor_still_runs_the_helper_then_safari
     extractor = SpyExtractor.new
 
