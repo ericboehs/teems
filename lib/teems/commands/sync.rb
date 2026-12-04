@@ -43,6 +43,8 @@ module Teems
       def sync_or_skip_chat(chat_data, label)
         chat = Models::Chat.from_api(chat_data)
         skip_reason(chat.id) ? log_skip(chat, label) : log_and_sync(chat, label)
+      rescue SignInNeeded
+        raise
       rescue StandardError => e
         handle_sync_error(chat, e)
       end

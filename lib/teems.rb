@@ -40,6 +40,11 @@ module Teems
   # Error raised when token storage operations fail
   class TokenStoreError < Error; end
 
+  # Raised when tokens are dead and TEEMS_NO_INTERACTIVE forbids an interactive sign-in
+  class SignInNeeded < StandardError; end
+
+  SIGN_IN_NEEDED_EXIT = 3
+
   autoload :VERSION, 'teems/version'
   autoload :CLI, 'teems/cli'
   autoload :Runner, 'teems/runner'

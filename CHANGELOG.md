@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `TEEMS_NO_INTERACTIVE=1` (or `true`/`yes`) and the global `--no-interactive` flag, for pollers, launchd and cron: teems never signs in on its own. The silent HTTP refreshes still run, with 5 second timeouts, but the headless helper, AppleScript and Safari never do, and `teems auth login` refuses. When a sign-in is needed the command exits 3 and prints `teems: sign-in needed (run: teems auth login)` on stderr, and with `--json` stdout holds only `{"error":"sign_in_needed"}`. Other errors still exit 1; the exit codes are in the README and `teems help`.
+- `teems auth status --json` prints `{"authenticated":bool,"token_age_hours":n,"sign_in_needed":bool}`.
+
 ## [0.8.0] - 2026-10-28
 
 ### Added

@@ -30,10 +30,24 @@ gem install teems-*.gem
 ```bash
 teems auth login     # Authenticate (headless or Safari)
 teems auth status    # Check if authenticated
+teems auth status --json  # {"authenticated":true,"token_age_hours":3,"sign_in_needed":false}
 teems auth logout    # Clear stored tokens
 ```
 
 Tokens refresh automatically when you run commands. If they expire (~24 hours of inactivity), just run `teems auth login` again.
+
+### Unattended use (pollers, launchd, cron)
+
+Set `TEEMS_NO_INTERACTIVE=1` (`true` and `yes` work too) or pass `--no-interactive` and teems never signs in on its own: the silent HTTP refreshes still run, with 5 second timeouts, but the headless helper, AppleScript and Safari never do. When a new sign-in is needed the command exits 3 and prints `teems: sign-in needed (run: teems auth login)` on stderr; with `--json`, stdout holds only `{"error":"sign_in_needed"}`. `teems auth login` refuses to run in this mode.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success |
+| 1 | Error |
+| 3 | Sign-in needed (only with `TEEMS_NO_INTERACTIVE` or `--no-interactive`) |
+| 130 | Interrupted |
 
 ## Commands
 
@@ -260,6 +274,7 @@ Each chat gets `messages.md`, `messages.json`, and `chat_metadata.json` under `~
 | `-v, --verbose` | Show debug output |
 | `-q, --quiet` | Suppress output |
 | `--json` | Output as JSON |
+| `--no-interactive` | Never sign in interactively; exit 3 when sign-in is needed (same as `TEEMS_NO_INTERACTIVE=1`) |
 | `-h, --help` | Show help |
 
 ## Configuration

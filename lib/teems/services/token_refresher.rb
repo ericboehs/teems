@@ -66,8 +66,8 @@ module Teems
         post = Net::HTTP::Post.new(uri, 'Content-Type' => 'application/x-www-form-urlencoded',
                                         'Origin' => 'https://teams.microsoft.com')
         post.body = oidc_request_body(scope, refresh_token)
-        Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 10,
-                                            read_timeout: 30) { |http| http.request(post) }
+        Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: @timeouts[:open],
+                                            read_timeout: @timeouts[:read]) { |http| http.request(post) }
       end
 
       def oidc_request_body(scope, token)
@@ -99,9 +99,12 @@ module Teems
         OpenSSL::SSL::SSLError, JSON::ParserError
       ].freeze
 
-      def initialize(token_store:, output: nil)
+      DEFAULT_TIMEOUTS = { open: 10, read: 30 }.freeze
+
+      def initialize(token_store:, output: nil, timeouts: DEFAULT_TIMEOUTS)
         @token_store = token_store
         @output = output
+        @timeouts = timeouts
       end
 
       def refresh
@@ -147,8 +150,8 @@ module Teems
                                    'Content-Type' => 'application/json')
         post.body = '{}'
         Net::HTTP.start(authsvc_uri.host, authsvc_uri.port,
-                        use_ssl: true, open_timeout: 10,
-                        read_timeout: 30) { |http| http.request(post) }
+                        use_ssl: true, open_timeout: @timeouts[:open],
+                        read_timeout: @timeouts[:read]) { |http| http.request(post) }
       end
 
       def log_exchange_failure(response)

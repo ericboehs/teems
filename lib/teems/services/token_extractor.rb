@@ -289,14 +289,13 @@ module Teems
 
       TEAMS_URL = 'https://teams.microsoft.com'
 
-      def initialize(output: nil, auth_mode: :default)
+      def initialize(output: nil, auth_mode: :default, unattended: nil)
         @output = output
         @auth_mode = auth_mode
+        @unattended = unattended
       end
 
-      def extract
-        try_headless_extract || try_safari_oauth || safari_extract
-      end
+      def extract = require_attended && (try_headless_extract || try_safari_oauth || safari_extract)
 
       # Only the headless helper: renews tokens from the cached sign-in session without
       # opening Safari or any window, or returns nil when there is no such session
@@ -306,8 +305,10 @@ module Teems
 
       private
 
+      def require_attended = @unattended ? raise(SignInNeeded, 'sign-in needed') : true
+
       def try_headless_extract
-        tokens = super
+        tokens = require_attended && super
         tokens if tokens&.dig(:auth_token) && tokens[:skype_token]
       end
 
