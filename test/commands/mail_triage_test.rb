@@ -24,9 +24,10 @@ class MailTriageCommandTest < Minitest::Test
     $stdin = @saved_stdin
   end
 
-  def run_mail(args, stubs: {}, errors: {})
+  def run_mail(args, stubs: {}, errors: {}, no_interactive: false)
     capture = capture_output do |output|
       runner = configured_runner(output: output)
+      runner.disable_interactive if no_interactive
       @api = runner.api_client
       stubs.each { |path, response| @api.stub(path, response) }
       errors.each { |path, error| @api.stub_error(path, error) }
@@ -195,6 +196,19 @@ class MailTriageCommandTest < Minitest::Test
 
       assert_equal 1, result[:code]
       assert_includes result[:stderr], 'Cancelled; nothing changed'
+      assert_empty writes
+    end
+  end
+
+  def test_selection_refuses_to_ask_in_no_interactive_mode
+    with_temp_config do
+      $stdin = FakeTerminal.new("y\n")
+      result = run_mail(%w[archive --search report], stubs: { '/v1.0/me/messages' => messages('m1') },
+                                                     no_interactive: true)
+
+      assert_equal 1, result[:code]
+      assert_includes result[:stderr], 'pass --yes to go ahead'
+      refute_includes result[:stderr], '[y/N]'
       assert_empty writes
     end
   end

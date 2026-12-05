@@ -9,7 +9,7 @@ module Teems
 
       # question: "Archive 3 messages"; refusal: the error when there is no terminal
       def confirm?(question, refusal:)
-        raise Error, refusal unless $stdin.tty?
+        raise Error, refusal if runner.no_interactive? || !$stdin.tty?
 
         output.prompt("#{question}? [y/N] ")
         $stdin.gets.to_s.strip.downcase.start_with?('y')

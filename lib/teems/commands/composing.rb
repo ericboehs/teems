@@ -33,6 +33,7 @@ module Teems
       end
 
       def confirm_blocker
+        return 'in --no-interactive mode' if runner.no_interactive?
         return 'when the body comes from --stdin' if @options[:stdin]
 
         'without a terminal' unless $stdin.tty?

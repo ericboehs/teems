@@ -35,9 +35,10 @@ module TeamsWriteHelpers
 
   # Runs the command against stubbed responses: { path => response } is matched in order (the
   # mock matches by substring, so put longer paths first); errors: { path => error }
-  def run_command(klass, args, stubs: {}, errors: {}, runner: nil)
+  def run_command(klass, args, stubs: {}, errors: {}, no_interactive: false)
     capture = capture_output do |output|
-      runner ||= configured_runner(output: output)
+      runner = configured_runner(output: output)
+      runner.disable_interactive if no_interactive
       @api = runner.api_client
       stubs.each { |path, response| @api.stub(path, response) }
       errors.each { |path, error| @api.stub_error(path, error) }
