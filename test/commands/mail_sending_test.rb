@@ -25,21 +25,26 @@ class MailSendingCommandTest < Minitest::Test
 
   def original
     sample_mail_message(
-      'toRecipients' => [{ 'emailAddress' => { 'name' => 'Eric Boehs', 'address' => 'Eric@example.com' } },
+      'toRecipients' => [{ 'emailAddress' => { 'name' => 'Dana', 'address' => 'Dana@example.com' } },
                          { 'emailAddress' => { 'name' => 'Bob', 'address' => 'bob@example.com' } }],
       'ccRecipients' => [{ 'emailAddress' => { 'name' => 'Carol', 'address' => 'carol@example.com' } },
-                         { 'emailAddress' => { 'name' => '', 'address' => 'eric@example.com' } }]
+                         { 'emailAddress' => { 'name' => '', 'address' => 'dana@example.com' } }]
     )
   end
 
-  # The message stub goes before /v1.0/me: the mock matches by substring, in order
+  # The message stub goes before /v1.0/me: the mock matches by substring, in order, so any
+  # other extra stub (e.g. a sub-path like /createReply) stays ahead of both defaults. extra
+  # can still override either default outright by repeating its key.
   def answer_stubs(extra = {})
-    { **extra, MESSAGE_PATH => original, '/v1.0/me' => { 'id' => 'me', 'mail' => 'eric@example.com' } }
+    other = extra.except(MESSAGE_PATH, '/v1.0/me')
+    { **other, MESSAGE_PATH => extra.fetch(MESSAGE_PATH, original),
+               '/v1.0/me' => extra.fetch('/v1.0/me', { 'id' => 'me', 'mail' => 'dana@example.com' }) }
   end
 
-  def run_mail(args, stubs: {}, errors: {})
+  def run_mail(args, stubs: {}, errors: {}, no_interactive: false)
     capture = capture_output do |output|
       runner = configured_runner(output: output)
+      runner.disable_interactive if no_interactive
       @api = runner.api_client
       stubs.each { |path, response| @api.stub(path, response) }
       errors.each { |path, error| @api.stub_error(path, error) }
@@ -98,6 +103,17 @@ class MailSendingCommandTest < Minitest::Test
       assert_includes result[:stderr], 'Sending mail needs --yes without a terminal'
       refute_includes result[:stderr], 'Subject:'
       assert_empty result[:stdout]
+      assert_empty @api.calls
+    end
+  end
+
+  def test_send_refuses_in_no_interactive_mode_even_at_a_terminal
+    with_temp_config do
+      $stdin = FakeTerminal.new("y\n")
+      result = run_mail(%w[send --to a@example.com --subject Hi Body], no_interactive: true)
+
+      assert_equal 1, result[:code]
+      assert_includes result[:stderr], 'Sending mail needs --yes in --no-interactive mode'
       assert_empty @api.calls
     end
   end
@@ -199,6 +215,17 @@ class MailSendingCommandTest < Minitest::Test
     end
   end
 
+  def test_draft_flag_does_not_go_with_send_or_draft
+    with_temp_config do
+      send_result = run_mail(%w[send --to a@example.com --subject Hi Body --draft])
+      draft_result = run_mail(%w[draft Body --draft])
+
+      assert_includes send_result[:stderr], '--draft does not go with mail send'
+      assert_includes draft_result[:stderr], '--draft does not go with mail draft'
+      assert_empty writes
+    end
+  end
+
   def test_reply_dry_run_shows_the_original
     with_temp_config do
       result = run_mail(['reply', MAIL_ID, "Thanks\n<b>!</b>", '--dry-run'], stubs: answer_stubs)
@@ -244,6 +271,42 @@ class MailSendingCommandTest < Minitest::Test
                       "To:          alice@example.com, bob@example.com\nCc:          carol@example.com\n"
       assert_includes result[:stderr], 'Send this reply to all? [y/N] '
       assert_equal "#{MESSAGE_PATH}/replyAll", write[:path]
+    end
+  end
+
+  def test_reply_all_also_excludes_you_by_user_principal_name
+    with_temp_config do
+      $stdin = FakeTerminal.new("y\n")
+      stubs = answer_stubs('/v1.0/me' => { 'id' => 'me', 'userPrincipalName' => 'dana@example.com' })
+      result = run_mail(['reply-all', MAIL_ID, 'Thanks all'], stubs: stubs)
+
+      assert_equal 0, result[:code]
+      assert_includes result[:stderr],
+                      "To:          alice@example.com, bob@example.com\nCc:          carol@example.com\n"
+    end
+  end
+
+  def blank_sender_message
+    original.merge('from' => { 'emailAddress' => { 'name' => 'System', 'address' => '' } })
+  end
+
+  def test_reply_all_drops_a_blank_sender_address
+    with_temp_config do
+      $stdin = FakeTerminal.new("y\n")
+      result = run_mail(['reply-all', MAIL_ID, 'Thanks all'],
+                        stubs: answer_stubs(MESSAGE_PATH => blank_sender_message))
+
+      assert_equal 0, result[:code]
+      assert_includes result[:stderr], 'To:          bob@example.com'
+    end
+  end
+
+  def test_reply_drops_a_blank_sender_address
+    with_temp_config do
+      result = run_mail(['reply', MAIL_ID, 'Thanks', '--dry-run'],
+                        stubs: answer_stubs(MESSAGE_PATH => blank_sender_message))
+
+      assert_includes result[:stdout], 'To:          (nobody yet)'
     end
   end
 

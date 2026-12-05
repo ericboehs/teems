@@ -69,19 +69,31 @@ module Teems
         'forward' => 'teems mail forward <id> --to ADDR [<body> | --stdin] [--draft]'
       }.freeze
       ADDRESS = /\A[^@\s,]+@[^@\s,]+\z/
-      # Options each action refuses
-      REFUSED = { 'reply' => %i[to cc bcc], 'reply-all' => %i[to cc bcc], 'forward' => %i[cc bcc] }.freeze
+      # Options each action refuses. --draft only makes sense on an action that can also send
+      # (reply, reply-all, forward); mail send always sends, and mail draft always saves one,
+      # so --draft on either is refused rather than silently accepted or ignored.
+      REFUSED = { 'reply' => %i[to cc bcc], 'reply-all' => %i[to cc bcc], 'forward' => %i[cc bcc],
+                  'send' => %i[draft], 'draft' => %i[draft] }.freeze
       BODY_REQUIRED = %w[send reply reply-all].freeze
       PREFIXES = { 'reply' => 'RE: ', 'reply-all' => 'RE: ', 'forward' => 'FW: ' }.freeze
 
       # To and Cc for a reply to all: the sender and everyone else on the message, but you
-      def self.reply_all_recipients(original, mine)
-        [[original.from[:address], *addresses_but(original.to, mine)].uniq, addresses_but(original.cc, mine)]
+      # (compared by both your mail address and userPrincipalName; some senders show one or
+      # the other on `from`). A blank address (a system sender, or a bad mailbox record) is
+      # dropped rather than carried through as an empty recipient.
+      def self.reply_all_recipients(original, signed_in_user)
+        mine = [signed_in_user.email, signed_in_user.user_principal_name]
+        to = compact_addresses([original.from[:address], *addresses_but(original.to, mine)].uniq)
+        [to, compact_addresses(addresses_but(original.cc, mine))]
       end
 
       def self.addresses_but(entries, mine)
-        entries.map { |entry| entry[:address] }.reject { |address| address.casecmp?(mine) }
+        entries.map { |entry| entry[:address] }.reject { |address| mine?(address, mine) }
       end
+
+      def self.mine?(address, mine) = mine.any? { |own| own.to_s.casecmp?(address.to_s) }
+
+      def self.compact_addresses(list) = list.reject { |address| address.to_s.strip.empty? }
 
       private
 
@@ -151,8 +163,8 @@ module Teems
       def answer_recipients(original)
         case mail_action
         when 'forward' then [addresses(:to), []]
-        when 'reply' then [[original.from[:address]], []]
-        else MailOutgoingBuilder.reply_all_recipients(original, runner.users_api.me.email.to_s)
+        when 'reply' then [MailOutgoingBuilder.compact_addresses([original.from[:address]]), []]
+        else MailOutgoingBuilder.reply_all_recipients(original, runner.users_api.me)
         end
       end
 
