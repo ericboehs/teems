@@ -54,6 +54,15 @@ class ReactCommandTest < Minitest::Test
     assert_empty @api.calls
   end
 
+  def test_refuses_in_no_interactive_mode_even_at_a_terminal
+    $stdin = FakeTerminal.new("y\n")
+    result = run_react([CHAT, MESSAGE, 'like'], no_interactive: true)
+
+    assert_equal 1, result[:code]
+    assert_includes result[:stderr], 'Changing a reaction needs --yes in --no-interactive mode'
+    assert_empty @api.calls
+  end
+
   def test_dry_run
     result = run_react([CHAT, MESSAGE, "\u{1F44D}", '--dry-run'])
 

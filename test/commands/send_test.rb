@@ -38,6 +38,15 @@ class SendCommandTest < Minitest::Test
     assert_empty @api.calls
   end
 
+  def test_refuses_in_no_interactive_mode_even_at_a_terminal
+    $stdin = FakeTerminal.new("y\n")
+    result = run_send([CHAT, 'Hello'], no_interactive: true)
+
+    assert_equal 1, result[:code]
+    assert_includes result[:stderr], 'Sending a Teams message needs --yes in --no-interactive mode'
+    assert_empty @api.calls
+  end
+
   def test_stdin_body_needs_yes
     $stdin = StringIO.new('Hello')
     result = run_send([CHAT, '--stdin'])
@@ -229,6 +238,15 @@ class SendCommandTest < Minitest::Test
     result = run_send(['19:bare@thread.v2', 'Hi', '--dry-run'], stubs: {})
 
     assert_includes result[:stdout], 'Target: 19:bare@thread.v2 (19:bare@thread.v2)'
+  end
+
+  def test_conversation_name_has_control_characters_stripped
+    dirty = conversation(CHAT, "Evil\e]52;c;aGk=\atopic")
+    result = run_send([CHAT, 'Hi', '--dry-run'], stubs: { CHAT_PATH => dirty })
+
+    assert_includes result[:stdout], 'Target: Evil]52;c;aGk=topic (19:abc@thread.v2)'
+    refute_includes result[:stdout], "\e"
+    refute_includes result[:stdout], "\a"
   end
 
   def test_api_errors

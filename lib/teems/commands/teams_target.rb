@@ -6,7 +6,8 @@ module Teems
     Conversation = Data.define(:id, :name, :kind) do
       def self.from_chat(chat)
         id = chat.id
-        new(id: id, name: chat.display_name || id, kind: chat.chat_type.to_s)
+        name = Support::ControlChars.strip(chat.display_name.to_s)
+        new(id: id, name: name.empty? ? id : name, kind: chat.chat_type.to_s)
       end
 
       # Channel posts have reply threads; chats do not
