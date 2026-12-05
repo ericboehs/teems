@@ -46,7 +46,7 @@ module Teems
 
       def fetch_avatar_result(user_id)
         avatar_cache = runner.avatar_cache
-        was_cached = !@options[:refresh] && avatar_cache.cached_path(user_id) ? true : false
+        was_cached = !@options[:refresh] && avatar_cache.cached_path(user_id, size: @options[:size]) ? true : false
         path = with_token_refresh { fetch_path(avatar_cache, user_id) }
         path ? AvatarResult.new(user_id: user_id, path: path, cached: was_cached) : no_photo_error(user_id)
       end

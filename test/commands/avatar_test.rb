@@ -4,7 +4,8 @@ require 'test_helper'
 
 # Tests for the avatar command
 module AvatarCommandTests
-  JPEG = { body: 'jpgbytes', content_type: 'image/jpeg' }.freeze
+  JPEG_BYTES = "\xFF\xD8\xFFjpgbytes".b.freeze
+  JPEG = { body: JPEG_BYTES, content_type: 'image/jpeg' }.freeze
 
   # Shared helpers for running the avatar command against a temp cache dir
   module Helpers
@@ -153,7 +154,7 @@ module AvatarCommandTests
       assert_equal 0, result[:exit_code]
       assert_equal 'me', data['user_id']
       assert_equal 'image/jpeg', data['mime']
-      assert_equal 'jpgbytes'.bytesize, data['bytes']
+      assert_equal JPEG_BYTES.bytesize, data['bytes']
       refute data['cached']
     end
 
@@ -197,6 +198,15 @@ module AvatarCommandTests
 
       assert_equal 0, result[:exit_code]
       refute JSON.parse(result[:stdout])['cached']
+    end
+
+    def test_non_default_size_gets_its_own_cache_file_and_the_default_is_untouched
+      result = with_temp_config do
+        run_avatar_once([]) { |runner| runner.api_client.stub_binary('/v1.0/me/photos/48x48', JPEG) }
+        run_avatar_once(%w[--size 96x96]) { |runner| runner.api_client.stub_binary('/v1.0/me/photos/96x96', JPEG) }
+      end
+
+      assert_match(%r{avatars/avatar-me-96x96\.jpg\z}, result[:stdout].strip)
     end
   end
 end

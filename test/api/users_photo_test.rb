@@ -72,4 +72,15 @@ class UsersPhotoTest < Minitest::Test
 
     assert_raises(Teems::AuthError) { @users_api.photo('me') }
   end
+
+  # size is interpolated straight into the request path, so it is validated here rather than
+  # trusted from callers (the avatar command also validates it, but this is not the only caller)
+  def test_rejects_a_size_that_is_not_width_x_height
+    ['48', '48x', 'x48', '48x48/../../etc', '48x48?x=1', ''].each do |bad|
+      error = assert_raises(Teems::Error) { @users_api.photo('me', size: bad) }
+
+      assert_includes error.message, 'Invalid photo size'
+    end
+    assert_empty @api_client.calls
+  end
 end

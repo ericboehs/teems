@@ -20,8 +20,10 @@ module AvatarCacheTests
     end
   end
 
-  JPEG_PHOTO = { bytes: 'jpgbytes', content_type: 'image/jpeg' }.freeze
-  PNG_PHOTO = { bytes: 'pngbytes', content_type: 'image/png' }.freeze
+  JPEG_BYTES = "\xFF\xD8\xFFjpgbytes".b.freeze
+  PNG_BYTES = "\x89PNGpngbytes".b.freeze
+  JPEG_PHOTO = { bytes: JPEG_BYTES, content_type: 'image/jpeg' }.freeze
+  PNG_PHOTO = { bytes: PNG_BYTES, content_type: 'image/png' }.freeze
 
   # Tests for cache hits, misses, and --refresh
   class FetchTest < Minitest::Test
@@ -33,7 +35,7 @@ module AvatarCacheTests
         path = cache.fetch(users_api, 'me')
 
         assert path
-        assert_equal 'jpgbytes', File.binread(path)
+        assert_equal JPEG_BYTES, File.binread(path)
         assert_equal 1, users_api.calls
       end
     end
@@ -80,7 +82,7 @@ module AvatarCacheTests
         cache.fetch(FakeUsersApi.new(PNG_PHOTO), 'me', refresh: true)
 
         refute File.exist?(jpg_path)
-        assert_equal 'pngbytes', File.binread(cache.cached_path('me'))
+        assert_equal PNG_BYTES, File.binread(cache.cached_path('me'))
       end
     end
   end
@@ -97,10 +99,32 @@ module AvatarCacheTests
       end
     end
 
+    def test_fetch_accepts_a_content_type_with_parameters
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        users_api = FakeUsersApi.new({ bytes: JPEG_BYTES, content_type: 'image/jpeg; charset=utf-8' })
+
+        path = cache.fetch(users_api, 'me')
+
+        assert path
+        assert_equal JPEG_BYTES, File.binread(path)
+      end
+    end
+
+    def test_fetch_rejects_bytes_whose_magic_number_does_not_match_the_content_type
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        users_api = FakeUsersApi.new({ bytes: 'not actually a jpeg', content_type: 'image/jpeg' })
+
+        assert_nil cache.fetch(users_api, 'me')
+        assert_nil cache.cached_path('me')
+      end
+    end
+
     def test_fetch_rejects_oversized_photo
       with_temp_config do
         cache = Teems::Services::AvatarCache.new
-        oversized = 'x' * (Teems::Services::AvatarCache::MAX_BYTES + 1)
+        oversized = ("\xFF\xD8\xFF".b + ('x' * Teems::Services::AvatarCache::MAX_BYTES))
         users_api = FakeUsersApi.new({ bytes: oversized, content_type: 'image/jpeg' })
 
         assert_nil cache.fetch(users_api, 'me')
@@ -139,7 +163,7 @@ module AvatarCacheTests
     def test_safe_key_sanitizes_email_and_uuid
       with_temp_config do
         cache = Teems::Services::AvatarCache.new
-        cache.fetch(FakeUsersApi.new({ bytes: 'a', content_type: 'image/png' }), 'John.Doe@Example.com')
+        cache.fetch(FakeUsersApi.new(PNG_PHOTO), 'John.Doe@Example.com')
 
         path = cache.cached_path('John.Doe@Example.com')
 
@@ -168,6 +192,41 @@ module AvatarCacheTests
         assert_equal 0o700, File.stat(File.dirname(path)).mode & 0o700
       end
     end
+
+    def test_refuses_a_symlinked_avatars_directory
+      with_temp_config do
+        cache_dir = Teems::Support::XdgPaths.new.cache_dir
+        FileUtils.mkdir_p(cache_dir)
+        elsewhere = File.join(Dir.mktmpdir, 'elsewhere')
+        FileUtils.mkdir_p(elsewhere)
+        File.symlink(elsewhere, File.join(cache_dir, 'avatars'))
+
+        error = assert_raises(Teems::Error) { Teems::Services::AvatarCache.new.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me') }
+
+        assert_includes error.message, 'symlinked avatars directory'
+      end
+    end
+
+    def test_default_size_cache_file_has_no_size_suffix
+      with_temp_config do
+        path = Teems::Services::AvatarCache.new.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me', size: '48x48')
+
+        assert_match(/avatar-me\.jpg\z/, path)
+      end
+    end
+
+    def test_non_default_size_adds_a_suffix_and_keeps_the_default_file_separate
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        default_path = cache.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me')
+        big_path = cache.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me', size: '96x96')
+
+        assert_match(/avatar-me\.jpg\z/, default_path)
+        assert_match(/avatar-me-96x96\.jpg\z/, big_path)
+        assert File.exist?(default_path)
+        assert File.exist?(big_path)
+      end
+    end
   end
 
   # Tests for data_uri
@@ -179,7 +238,7 @@ module AvatarCacheTests
 
         uri = cache.data_uri(path)
 
-        assert_equal "data:image/jpeg;base64,#{['jpgbytes'].pack('m0')}", uri
+        assert_equal "data:image/jpeg;base64,#{[JPEG_BYTES].pack('m0')}", uri
       end
     end
   end

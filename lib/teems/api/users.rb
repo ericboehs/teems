@@ -74,10 +74,15 @@ module Teems
         response.dig('value', 0)
       end
 
+      SIZE = /\A\d+x\d+\z/
+
       # { bytes:, content_type: } for the user's avatar photo, or nil if they have none.
       # Graph's dedicated 48x48/64x64/... sizes 404 for some accounts that still have a
-      # photo at the unsized endpoint, so that is tried next.
+      # photo at the unsized endpoint, so that is tried next. size is validated here (not
+      # just by callers) since it is interpolated straight into the request path.
       def photo(user_id, size: '48x48')
+        raise Error, "Invalid photo size: #{size}" unless size.to_s.match?(SIZE)
+
         result = user_id == 'me' ? me_photo(size) : other_photo(user_id, size)
         result && { bytes: result[:body], content_type: result[:content_type] }
       end

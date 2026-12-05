@@ -83,6 +83,7 @@ module Teems
     autoload :AvatarCache, 'teems/services/avatar_cache'
     autoload :FileDownloader, 'teems/services/file_downloader'
     autoload :InlineImageDownloader, 'teems/services/inline_image_downloader'
+    autoload :ImageSignature, 'teems/services/inline_image_downloader'
     autoload :TeamsUrlParser, 'teems/services/teams_url_parser'
     autoload :SyncStore, 'teems/services/sync_store'
     autoload :SyncFileOps, 'teems/services/sync_store'
