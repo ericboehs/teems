@@ -71,7 +71,60 @@ module Teems
       end
     end
 
+    # get_binary and the streaming/capping it needs, extracted to manage class size
+    module BinaryRequests
+      # Like get, but for a raw binary body (an avatar photo): no JSON content-type on the
+      # request, no JSON parsing of the response, and nil (not an error) on 404. The body is
+      # streamed and capped at MAX_BINARY_BYTES rather than held in memory in full, so a
+      # misbehaving server cannot park an arbitrarily large body in memory
+      def get_binary(endpoint_key, path, **options)
+        account = options.delete(:account)
+        base_url = resolve_endpoint(endpoint_key)
+        uri = build_request_uri(base_url, path, options.fetch(:params, {}))
+        req = Net::HTTP::Get.new(uri)
+        apply_headers(req, options.fetch(:headers, {}))
+        apply_binary_auth(req, account, endpoint_key)
+        run_binary_request(path, get_http_for_endpoint(endpoint_key), req)
+      end
+
+      private
+
+      def run_binary_request(path, http, req)
+        track_request(path)
+        response, body, bytesize = stream_binary(http, req)
+        @callbacks[:on_response]&.call(path, response.code)
+        handle_binary_response(response, body: body, bytesize: bytesize)
+      rescue *ApiClient::NETWORK_ERRORS => e
+        raise ApiError, "Network error: #{e.message}"
+      end
+
+      # Reads the response body in chunks as they arrive, keeping at most MAX_BINARY_BYTES of
+      # it; bytesize keeps counting past that so an oversized body is still reported as too
+      # large rather than silently truncated
+      def stream_binary(http, req)
+        body = +''.b
+        bytesize = 0
+        response = http.request(req) { |res| bytesize = read_capped_body(res, body) }
+        [response, body, bytesize]
+      end
+
+      # Appends each chunk to body only while still under the cap, but keeps counting past it
+      # so an oversized body is reported rather than silently truncated
+      def read_capped_body(response, body)
+        bytesize = 0
+        response.read_body { |chunk| bytesize = accumulate_chunk(body, bytesize, chunk) }
+        bytesize
+      end
+
+      def accumulate_chunk(body, bytesize, chunk)
+        bytesize += chunk.bytesize
+        body << chunk if bytesize <= ApiClient::MAX_BINARY_BYTES
+        bytesize
+      end
+    end
+
     # HTTP response handling for API client
+    # :reek:DataClump (response/body together describe one HTTP reply being interpreted)
     module ResponseHandler
       # Graph answers sendMail, reply, and forward with 202 and no body; deletes often get 204
       EMPTY_SUCCESS = [Net::HTTPAccepted, Net::HTTPNoContent].freeze
@@ -86,24 +139,26 @@ module Teems
 
       # Like handle_response, but for a raw binary body (an avatar photo): no JSON parsing,
       # a missing photo (404 ImageNotFound) answers nil instead of raising, and an oversized
-      # body is rejected rather than held in memory
-      def handle_binary_response(response)
+      # body is rejected rather than held in memory. body/bytesize default to the already-read
+      # response (for callers with one in hand); get_binary passes the two it got from
+      # streaming, where body is capped but bytesize keeps counting past the cap
+      # :reek:FeatureEnvy (just reads the raw response)
+      def handle_binary_response(response, body: response.body.to_s, bytesize: body.bytesize)
         return nil if response.is_a?(Net::HTTPNotFound)
-        return binary_body(response) if response.is_a?(Net::HTTPSuccess)
+        return binary_body(response, body, bytesize) if response.is_a?(Net::HTTPSuccess)
 
-        raise_http_error(response)
+        raise_http_error(response, body)
       end
 
-      # :reek:FeatureEnvy (just reads the raw response)
-      def binary_body(response)
-        body = response.body.to_s
+      # :reek:FeatureEnvy (just reads the raw response) :reek:LongParameterList
+      def binary_body(response, body, bytesize)
         max = ApiClient::MAX_BINARY_BYTES
-        raise ApiError, "Response too large (max #{max} bytes)" if body.bytesize > max
+        raise ApiError, "Response too large (max #{max} bytes)" if bytesize > max
 
         { body: body, content_type: response['Content-Type'].to_s }
       end
 
-      def raise_http_error(response)
+      def raise_http_error(response, body = response.body)
         case response
         when Net::HTTPUnauthorized   then raise ApiError.new('Invalid token or session expired', status_code: 401)
         when Net::HTTPForbidden      then raise ApiError.new('Access forbidden', status_code: 403)
@@ -111,7 +166,7 @@ module Teems
         else
           code = response.code
           raise ApiError.new("HTTP #{code}: #{response.message}",
-                             status_code: code.to_i, error_code: error_code(response.body))
+                             status_code: code.to_i, error_code: error_code(body))
         end
       end
 
@@ -147,6 +202,7 @@ module Teems
       include ConnectionPool
       include ResponseHandler
       include WriteRequests
+      include BinaryRequests
 
       NETWORK_ERRORS = [
         SocketError, Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ETIMEDOUT,
@@ -203,20 +259,6 @@ module Teems
         apply_headers(req, options.fetch(:headers, {}))
         apply_auth(req, account, endpoint_key)
         run_request(path, get_http_for_endpoint(endpoint_key)) { |http| http.request(req) }
-      end
-
-      # Like get, but for a raw binary body (an avatar photo): no JSON content-type on the
-      # request, no JSON parsing of the response, and nil (not an error) on 404
-      def get_binary(endpoint_key, path, **options)
-        account = options.delete(:account)
-        base_url = resolve_endpoint(endpoint_key)
-        uri = build_request_uri(base_url, path, options.fetch(:params, {}))
-        req = Net::HTTP::Get.new(uri)
-        apply_headers(req, options.fetch(:headers, {}))
-        apply_binary_auth(req, account, endpoint_key)
-        run_request(path, get_http_for_endpoint(endpoint_key), handler: method(:handle_binary_response)) do |http|
-          http.request(req)
-        end
       end
 
       private

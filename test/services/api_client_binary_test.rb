@@ -79,6 +79,15 @@ class ApiClientBinaryTest < Minitest::Test
     assert_nil result
   end
 
+  def test_get_binary_caps_what_it_keeps_in_memory_while_streaming
+    oversized = 'x' * (Teems::Services::ApiClient::MAX_BINARY_BYTES + 1)
+    client = StubbedBinaryClient.new(body: oversized)
+
+    error = assert_raises(Teems::ApiError) { client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account) }
+
+    assert_match(/too large/, error.message)
+  end
+
   private
 
   def exposed_client
@@ -97,43 +106,51 @@ class ApiClientBinaryTest < Minitest::Test
   class StubbedBinaryClient < Teems::Services::ApiClient
     attr_reader :last_request
 
-    def initialize(not_found: false)
+    def initialize(not_found: false, body: 'binarydata')
       super()
       @not_found = not_found
+      @body = body
     end
 
     private
 
     def get_http_for_endpoint(_endpoint_key)
-      FakeHttp.new(self, @not_found)
+      FakeHttp.new(self, @not_found, @body)
     end
 
-    # Minimal fake HTTP that records the request and returns a canned binary response
+    # Minimal fake HTTP that records the request and returns a canned binary response,
+    # yielding it to a block the way Net::HTTP does when streaming (get_binary relies on
+    # that to read the body in capped chunks instead of all at once)
     class FakeHttp
-      def initialize(client, not_found)
+      def initialize(client, not_found, body = 'binarydata')
         @client = client
         @not_found = not_found
+        @body = body
       end
 
       def request(req)
         @client.instance_variable_set(:@last_request, req)
-        @not_found ? build_not_found_response : build_ok_response
+        response = @not_found ? build_not_found_response : build_ok_response
+        yield response if block_given?
+        response
       end
 
       private
 
       def build_ok_response
-        response = Net::HTTPResponse::CODE_TO_OBJ['200'].new('1.1', '200', 'OK')
-        response.instance_variable_set(:@body, 'binarydata')
-        response.instance_variable_set(:@read, true)
-        response['Content-Type'] = 'image/jpeg'
-        response
+        streaming_response('200', 'OK', @body, 'Content-Type' => 'image/jpeg')
       end
 
       def build_not_found_response
-        response = Net::HTTPResponse::CODE_TO_OBJ['404'].new('1.1', '404', 'Not Found')
-        response.instance_variable_set(:@body, '{"error":{"code":"ImageNotFound"}}')
-        response.instance_variable_set(:@read, true)
+        streaming_response('404', 'Not Found', '{"error":{"code":"ImageNotFound"}}')
+      end
+
+      # A response whose #read_body yields the whole canned body as one chunk, like a real
+      # streamed response would yield chunks as they arrive off the socket
+      def streaming_response(code, message, body, headers = {})
+        response = Net::HTTPResponse::CODE_TO_OBJ[code].new('1.1', code, message)
+        headers.each { |name, value| response[name] = value }
+        response.define_singleton_method(:read_body) { |&block| block ? block.call(body) : body }
         response
       end
     end
