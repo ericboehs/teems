@@ -58,6 +58,7 @@ module Teems
       'mail' => Commands::Mail,
       'sync' => Commands::Sync,
       'who' => Commands::Who,
+      'avatar' => Commands::Avatar,
       'org' => Commands::Org,
       'ooo' => Commands::Ooo,
       'status' => Commands::Status,

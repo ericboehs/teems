@@ -326,13 +326,18 @@ module Teems
       def initialize
         @calls = []
         @call_count = 0
-        @stubs = { responses: {}, errors: {}, transient: {} }
+        @stubs = { responses: {}, errors: {}, transient: {}, binary: {} }
         @on_request = nil
         @on_response = nil
       end
 
       def stub(path, response)
         @stubs[:responses][path] = response
+      end
+
+      # response: nil (404/no photo) or { body:, content_type: }
+      def stub_binary(path, response)
+        @stubs[:binary][path] = response
       end
 
       def stub_error(path, error)
@@ -347,6 +352,16 @@ module Teems
       def get(_endpoint, path, account:, **)
         @calls << { method: :get, path: path, account: account, ** }
         record_and_respond(path, { 'value' => [] })
+      end
+
+      def get_binary(_endpoint, path, account:, **)
+        @calls << { method: :get_binary, path: path, account: account, ** }
+        @call_count += 1
+        @on_request&.call(path, @call_count)
+        check_errors(path)
+        result = find_binary_response(path)
+        @on_response&.call(path, result ? '200' : '404')
+        result
       end
 
       def post(_endpoint, path, account:, body: nil, headers: {})
@@ -409,6 +424,15 @@ module Teems
         return @stubs[:responses][path] if @stubs[:responses].key?(path)
 
         @stubs[:responses].each do |pattern, response|
+          return response if path.include?(pattern)
+        end
+        nil
+      end
+
+      def find_binary_response(path)
+        return @stubs[:binary][path] if @stubs[:binary].key?(path)
+
+        @stubs[:binary].each do |pattern, response|
           return response if path.include?(pattern)
         end
         nil

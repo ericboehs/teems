@@ -19,6 +19,11 @@ module Teems
         @api.get(endpoint, path, account: @account, params: params, headers: headers)
       end
 
+      # Raw binary body, e.g. a user photo; nil when there is none (404)
+      def get_binary(path, params: {}, headers: {})
+        @api.get_binary(endpoint, path, account: @account, params: params, headers: headers)
+      end
+
       # options: body: (sent as JSON) and headers:
       def post(path, **)
         @api.post(endpoint, path, account: @account, **)

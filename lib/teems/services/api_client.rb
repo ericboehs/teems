@@ -84,6 +84,25 @@ module Teems
         raise_http_error(response)
       end
 
+      # Like handle_response, but for a raw binary body (an avatar photo): no JSON parsing,
+      # a missing photo (404 ImageNotFound) answers nil instead of raising, and an oversized
+      # body is rejected rather than held in memory
+      def handle_binary_response(response)
+        return nil if response.is_a?(Net::HTTPNotFound)
+        return binary_body(response) if response.is_a?(Net::HTTPSuccess)
+
+        raise_http_error(response)
+      end
+
+      # :reek:FeatureEnvy (just reads the raw response)
+      def binary_body(response)
+        body = response.body.to_s
+        max = ApiClient::MAX_BINARY_BYTES
+        raise ApiError, "Response too large (max #{max} bytes)" if body.bytesize > max
+
+        { body: body, content_type: response['Content-Type'].to_s }
+      end
+
       def raise_http_error(response)
         case response
         when Net::HTTPUnauthorized   then raise ApiError.new('Invalid token or session expired', status_code: 401)
@@ -123,6 +142,7 @@ module Teems
     end
 
     # HTTP client for Teams API with connection pooling and multi-endpoint support
+    # :reek:DataClump (request/account/endpoint_key together select and sign one HTTP request)
     class ApiClient
       include ConnectionPool
       include ResponseHandler
@@ -132,6 +152,10 @@ module Teems
         SocketError, Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ETIMEDOUT,
         Errno::EHOSTUNREACH, Net::OpenTimeout, Net::ReadTimeout, OpenSSL::SSL::SSLError
       ].freeze
+
+      # A photo should never be more than a couple hundred KB; this keeps a misbehaving
+      # server from parking an enormous body in memory
+      MAX_BINARY_BYTES = 256 * 1024
 
       AUTH_HEADERS = {
         msgservice: ->(account) { ['Authentication', account.skype_auth_header] },
@@ -181,6 +205,20 @@ module Teems
         run_request(path, get_http_for_endpoint(endpoint_key)) { |http| http.request(req) }
       end
 
+      # Like get, but for a raw binary body (an avatar photo): no JSON content-type on the
+      # request, no JSON parsing of the response, and nil (not an error) on 404
+      def get_binary(endpoint_key, path, **options)
+        account = options.delete(:account)
+        base_url = resolve_endpoint(endpoint_key)
+        uri = build_request_uri(base_url, path, options.fetch(:params, {}))
+        req = Net::HTTP::Get.new(uri)
+        apply_headers(req, options.fetch(:headers, {}))
+        apply_binary_auth(req, account, endpoint_key)
+        run_request(path, get_http_for_endpoint(endpoint_key), handler: method(:handle_binary_response)) do |http|
+          http.request(req)
+        end
+      end
+
       private
 
       def close_idle_connections
@@ -201,14 +239,23 @@ module Teems
 
       def apply_auth(request, account, endpoint_key)
         request['Content-Type'] = 'application/json'
+        set_auth_header(request, account, endpoint_key)
+      end
+
+      # Like apply_auth, but without forcing a JSON request Content-Type (a binary GET has none)
+      def apply_binary_auth(request, account, endpoint_key)
+        set_auth_header(request, account, endpoint_key)
+      end
+
+      def set_auth_header(request, account, endpoint_key)
         header, value = AUTH_HEADERS.fetch(endpoint_key, DEFAULT_AUTH_HEADER).call(account)
         request[header] = value
       end
 
-      def run_request(path, http)
+      def run_request(path, http, handler: method(:handle_response))
         track_request(path)
         response = yield(http)
-        process_response(path, response)
+        process_response(path, response, handler)
       rescue *NETWORK_ERRORS => e
         raise ApiError, "Network error: #{e.message}"
       end
@@ -218,9 +265,9 @@ module Teems
         @callbacks[:on_request]&.call(path, @call_count)
       end
 
-      def process_response(path, response)
+      def process_response(path, response, handler = method(:handle_response))
         @callbacks[:on_response]&.call(path, response.code)
-        handle_response(response)
+        handler.call(response)
       end
     end
   end

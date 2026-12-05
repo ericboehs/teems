@@ -17,6 +17,7 @@ module Teems
       ['mail', 'Outlook mail: list, read, search, sync, triage, send, reply'],
       ['sync', 'Sync chat history locally'],
       ['who', "Look up a user's profile"],
+      ['avatar', "Fetch and cache a user's avatar photo"],
       ['org', 'Show org chart for a user'],
       ['ooo', 'Manage out-of-office status'],
       ['status', 'View and manage your presence status']
@@ -100,6 +101,8 @@ module Teems
             teems mail reply 3f9a2c1b Hi   Reply (shows it and asks first)
             teems who                      Show your profile
             teems who john                 Search for a user
+            teems avatar                   Your own avatar photo
+            teems avatar john --data-uri   Avatar for "john" as a data: URI
             teems org                      Show your org chart
             teems org john --depth 1       Org chart for "john"
         EXAMPLES

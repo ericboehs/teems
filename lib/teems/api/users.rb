@@ -74,7 +74,25 @@ module Teems
         response.dig('value', 0)
       end
 
+      # { bytes:, content_type: } for the user's avatar photo, or nil if they have none.
+      # Graph's dedicated 48x48/64x64/... sizes 404 for some accounts that still have a
+      # photo at the unsized endpoint, so that is tried next.
+      def photo(user_id, size: '48x48')
+        result = user_id == 'me' ? me_photo(size) : other_photo(user_id, size)
+        result && { bytes: result[:body], content_type: result[:content_type] }
+      end
+
       private
+
+      def me_photo(size)
+        get_binary("/v1.0/me/photos/#{size}/$value") || get_binary('/v1.0/me/photo/$value')
+      end
+
+      def other_photo(user_id, size)
+        encoded_id = URI.encode_www_form_component(user_id)
+        get_binary("/v1.0/users/#{encoded_id}/photos/#{size}/$value") ||
+          get_binary("/v1.0/users/#{encoded_id}/photo/$value")
+      end
 
       def schedule_body(email, time_range)
         tz = time_range[:timezone]

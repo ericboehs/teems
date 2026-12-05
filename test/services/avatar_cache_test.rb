@@ -1,0 +1,186 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+
+# Tests for Services::AvatarCache
+module AvatarCacheTests
+  # Minimal stand-in for Api::Users exposing only #photo, so these tests don't depend on
+  # the real HTTP stack
+  class FakeUsersApi
+    attr_reader :calls
+
+    def initialize(photo)
+      @photo = photo
+      @calls = 0
+    end
+
+    def photo(_user_id, **)
+      @calls += 1
+      @photo
+    end
+  end
+
+  JPEG_PHOTO = { bytes: 'jpgbytes', content_type: 'image/jpeg' }.freeze
+  PNG_PHOTO = { bytes: 'pngbytes', content_type: 'image/png' }.freeze
+
+  # Tests for cache hits, misses, and --refresh
+  class FetchTest < Minitest::Test
+    def test_fetch_downloads_and_caches_on_miss
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        users_api = FakeUsersApi.new(JPEG_PHOTO)
+
+        path = cache.fetch(users_api, 'me')
+
+        assert path
+        assert_equal 'jpgbytes', File.binread(path)
+        assert_equal 1, users_api.calls
+      end
+    end
+
+    def test_fetch_is_a_cache_hit_on_second_call
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        users_api = FakeUsersApi.new(JPEG_PHOTO)
+
+        first = cache.fetch(users_api, 'me')
+        second = cache.fetch(users_api, 'me')
+
+        assert_equal first, second
+        assert_equal 1, users_api.calls
+      end
+    end
+
+    def test_fetch_with_refresh_bypasses_cache
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        users_api = FakeUsersApi.new(JPEG_PHOTO)
+        cache.fetch(users_api, 'me')
+
+        cache.fetch(users_api, 'me', refresh: true)
+
+        assert_equal 2, users_api.calls
+      end
+    end
+
+    def test_fetch_returns_nil_when_no_photo
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+
+        assert_nil cache.fetch(FakeUsersApi.new(nil), 'me')
+      end
+    end
+
+    def test_fetch_replaces_stale_file_with_different_extension
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        cache.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me')
+        jpg_path = cache.cached_path('me')
+
+        cache.fetch(FakeUsersApi.new(PNG_PHOTO), 'me', refresh: true)
+
+        refute File.exist?(jpg_path)
+        assert_equal 'pngbytes', File.binread(cache.cached_path('me'))
+      end
+    end
+  end
+
+  # Tests for rejecting unsafe or invalid photo payloads
+  class ValidationTest < Minitest::Test
+    def test_fetch_rejects_invalid_content_type
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        users_api = FakeUsersApi.new({ bytes: '<svg></svg>', content_type: 'image/svg+xml' })
+
+        assert_nil cache.fetch(users_api, 'me')
+        assert_nil cache.cached_path('me')
+      end
+    end
+
+    def test_fetch_rejects_oversized_photo
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        oversized = 'x' * (Teems::Services::AvatarCache::MAX_BYTES + 1)
+        users_api = FakeUsersApi.new({ bytes: oversized, content_type: 'image/jpeg' })
+
+        assert_nil cache.fetch(users_api, 'me')
+      end
+    end
+
+    def test_cached_path_refuses_dot_dot_and_blank_keys
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+
+        assert_nil cache.cached_path('..')
+        assert_nil cache.cached_path('')
+      end
+    end
+
+    def test_fetch_refuses_dot_dot_key
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+
+        assert_nil cache.fetch(FakeUsersApi.new(JPEG_PHOTO), '..')
+      end
+    end
+
+    def test_fetch_never_escapes_the_avatars_directory
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        avatars_dir = File.join(Teems::Support::XdgPaths.new.cache_dir, 'avatars')
+
+        path = cache.fetch(FakeUsersApi.new(JPEG_PHOTO), '../../etc/passwd')
+
+        assert path
+        assert_equal File.realpath(avatars_dir), File.dirname(File.realpath(path))
+      end
+    end
+
+    def test_safe_key_sanitizes_email_and_uuid
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        cache.fetch(FakeUsersApi.new({ bytes: 'a', content_type: 'image/png' }), 'John.Doe@Example.com')
+
+        path = cache.cached_path('John.Doe@Example.com')
+
+        assert_match(/avatar-john\.doe_example\.com\.png\z/, path)
+      end
+    end
+  end
+
+  # Tests for on-disk permissions and atomic writes
+  class StorageTest < Minitest::Test
+    def test_written_file_is_not_a_symlink_and_is_non_empty
+      with_temp_config do
+        path = Teems::Services::AvatarCache.new.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me')
+
+        assert File.file?(path)
+        refute File.symlink?(path)
+        assert File.size(path).positive?
+      end
+    end
+
+    def test_written_file_and_directory_are_owner_only
+      with_temp_config do
+        path = Teems::Services::AvatarCache.new.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me')
+
+        assert_equal 0o600, File.stat(path).mode & 0o777
+        assert_equal 0o700, File.stat(File.dirname(path)).mode & 0o700
+      end
+    end
+  end
+
+  # Tests for data_uri
+  class DataUriTest < Minitest::Test
+    def test_data_uri_encodes_file_contents
+      with_temp_config do
+        cache = Teems::Services::AvatarCache.new
+        path = cache.fetch(FakeUsersApi.new(JPEG_PHOTO), 'me')
+
+        uri = cache.data_uri(path)
+
+        assert_equal "data:image/jpeg;base64,#{['jpgbytes'].pack('m0')}", uri
+      end
+    end
+  end
+end

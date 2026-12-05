@@ -16,6 +16,7 @@ module Teems
     def clipboard = @clipboard ||= Services::Clipboard.new
     def users_api = Api::Users.new(api_client, account)
     def files_api = Api::Files.new(api_client, account)
+    def avatar_cache = @avatar_cache ||= Services::AvatarCache.new
   end
 
   # Dependency injection container providing services to commands
