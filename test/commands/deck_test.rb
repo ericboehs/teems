@@ -210,13 +210,18 @@ module DeckCommandTests
       item = item_for(run_chats, GROUP_ID)
       draft = "Draft a Teams reply via teems in chat #{GROUP_ID} titled \"Ops Team\"."
 
-      assert_equal [{ 'label' => 'Draft reply', 'prompt' => draft },
-                    { 'label' => 'Mark read', 'prompt' => "Mark Teams chat #{GROUP_ID} read via teems." }],
-                   item['actions']
+      assert_equal [{ 'label' => 'Draft reply', 'prompt' => draft }], item['actions']
       send = "Send this Teams reply via teems in chat #{GROUP_ID} titled \"Ops Team\": {text}"
 
       assert_equal({ 'placeholder' => 'Reply to "Ops Team"', 'draftPrompt' => draft, 'sendPrompt' => send },
                    item['reply'])
+    end
+
+    def test_no_chat_item_offers_mark_read_without_a_teems_command_for_it
+      labels = deck_of(run_chats)['items'].flat_map { |item| item['actions'].map { |action| action['label'] } }
+
+      assert_equal ['Draft reply'] * 3, labels
+      refute_includes labels, 'Mark read'
     end
 
     def test_one_on_one_title_is_the_other_person

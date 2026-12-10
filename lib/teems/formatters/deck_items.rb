@@ -62,8 +62,7 @@ module Teems
         chat_id = chat.id
         quoted = TriageDeck.quoted(title)
         draft = "Draft a Teams reply via teems in chat #{chat_id} titled #{quoted}."
-        { actions: [{ label: 'Draft reply', prompt: draft },
-                    { label: 'Mark read', prompt: "Mark Teams chat #{chat_id} read via teems." }],
+        { actions: [{ label: 'Draft reply', prompt: draft }],
           reply: TriageDeck.reply(title, draft,
                                   "Send this Teams reply via teems in chat #{chat_id} titled #{quoted}: {text}") }
       end
