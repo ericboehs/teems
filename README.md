@@ -167,7 +167,7 @@ teems chats --unread --deck                 # Unread chats as a triage-deck widg
 teems chats --unread --deck --workspace Acme -n 50
 ```
 
-`teems chats --deck` prints the same kind of `triage-deck` spec as `teems mail list --deck`: one item per chat (1:1, group and meeting chats; channels are left out), newest first and at most 25. Each is titled by the chat's topic, or the other person's name for a 1:1, and carries a `1:1`, `Group` or `Meeting` badge, the chat ID and type, the latest sender with their cached photo, and its last five messages (`-n` still limits how many chats are read). Its buttons hand the agent a prompt naming the chat ID. It never marks anything read.
+`teems chats --deck` prints the same kind of `triage-deck` spec as `teems mail list --deck`: one item per chat (1:1, group and meeting chats; channels are left out), newest first and at most 25 (only the 25 most recently active chats are read). Each is titled by the chat's topic, or the other person's name for a 1:1 (from their messages, else the chat's member list), falling back to the chat type such as `1:1 Chat`, and carries a `1:1`, `Group` or `Meeting` badge, the chat ID and type, the latest sender with their cached photo, and its last five messages (`-n` still limits how many chats are read). Its buttons hand the agent a prompt naming the chat ID, with the title in double quotes (one line, at most 80 characters, no quotes, parentheses or braces). A sender with no photo is remembered for a day (an `avatar-<id>.none` file in the avatar cache) and not asked again until then. It never marks anything read.
 
 ### Out of Office
 
