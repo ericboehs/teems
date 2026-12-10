@@ -8,6 +8,8 @@ module Teems
 
       def render_chats(chats)
         filtered = apply_filters(parse_all_chats(chats))
+        return render_chat_deck(filtered, chats) if @options[:deck]
+
         @options[:json] ? output_json(filtered.map { |chat| chat_to_hash(chat) }) : display_chats(filtered)
       end
 
@@ -84,6 +86,7 @@ module Teems
     class Chats < Base
       include ChatsParsing
       include ChatsDisplay
+      include ChatsDeck
 
       def initialize(args, runner:)
         @options = {}
@@ -105,7 +108,9 @@ module Teems
       CHATS_OPTIONS = {
         '--unread' => ->(opts, _pending) { opts[:unread] = true },
         '--favorites' => ->(opts, _pending) { opts[:favorites] = true },
-        '--pinned' => ->(opts, _pending) { opts[:pinned] = true }
+        '--pinned' => ->(opts, _pending) { opts[:pinned] = true },
+        '--deck' => ->(opts, _pending) { opts[:deck] = true },
+        '--workspace' => ->(opts, pending) { opts[:workspace] = pending.shift.to_s }
       }.freeze
 
       def handle_option(arg, pending)
@@ -130,6 +135,10 @@ module Teems
             -v, --verbose    Show debug output
             -q, --quiet      Suppress output
             --json           Output as JSON
+            --deck           Print a triage-deck widget spec (JSON): one item per chat with
+                             its latest messages; never marks anything read
+            --workspace NAME With --deck: the chip each item shows (1-40 letters, digits,
+                             spaces, dots, dashes or underscores; otherwise left out)
 
           #{output.bold('EXAMPLES:')}
             teems chats              # List recent chats
@@ -137,6 +146,8 @@ module Teems
             teems chats --favorites  # Show only favorites
             teems chats -n 50        # Show 50 chats
             teems chats --json       # Output as JSON
+            teems chats --unread --deck              # Unread chats as a triage deck
+            teems chats --unread --deck --workspace Acme -n 50
         HELP
       end
 
