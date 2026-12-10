@@ -97,8 +97,7 @@ module Teems
 
       def text
         preview = message.preview
-        body = message.bodyless? ? preview : message.text_body.text
-        { summary: TriageDeck.summary(preview.empty? ? body : preview), body: TriageDeck.body([body.strip]) }
+        { summary: TriageDeck.summary(preview), body: TriageDeck.body([preview.strip]) }
       end
 
       def prompts

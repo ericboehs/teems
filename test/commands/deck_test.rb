@@ -578,14 +578,21 @@ module DeckCommandTests
       assert_equal 'receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false', call[:params]['$filter']
     end
 
-    def test_summary_is_cut_to_280_and_body_keeps_the_text_body
+    def test_summary_is_cut_to_280_and_body_is_the_whole_preview
       text = "#{'word ' * 100}\n\nend"
-      full = "#{text}\n\nSigned, Sam"
-      mail = deck_mail('m1', 'bodyPreview' => text, 'body' => { 'contentType' => 'text', 'content' => full })
-      item = deck_of(run_mail_list(%w[list --unread --deck], [mail]))['items'].first
+      item = deck_of(run_mail_list(%w[list --unread --deck], [deck_mail('m1', 'bodyPreview' => text)]))['items'].first
 
       assert_equal ('word ' * 56).strip, item['summary']
-      assert_equal full, item['body']
+      assert_equal text, item['body']
+    end
+
+    def test_body_is_the_preview_even_if_graph_sends_a_body_it_was_not_asked_for
+      full = "Hello\n\nSigned, Sam"
+      mail = deck_mail('m1', 'bodyPreview' => 'Hello', 'body' => { 'contentType' => 'text', 'content' => full })
+      item = deck_of(run_mail_list(%w[list --unread --deck], [mail]))['items'].first
+
+      assert_equal 'Hello', item['summary']
+      assert_equal 'Hello', item['body']
     end
 
     def test_nothing_is_marked_read
