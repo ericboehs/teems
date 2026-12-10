@@ -81,6 +81,7 @@ module Teems
     autoload :TokenRefresher, 'teems/services/token_refresher'
     autoload :CacheStore, 'teems/services/cache_store'
     autoload :AvatarCache, 'teems/services/avatar_cache'
+    autoload :DeckAvatars, 'teems/services/deck_avatars'
     autoload :FileDownloader, 'teems/services/file_downloader'
     autoload :InlineImageDownloader, 'teems/services/inline_image_downloader'
     autoload :ImageSignature, 'teems/services/inline_image_downloader'
@@ -127,6 +128,11 @@ module Teems
     autoload :MailMarkdown, 'teems/formatters/mail_markdown'
     autoload :MailRuleText, 'teems/formatters/mail_rule_text'
     autoload :MailRuleFormatter, 'teems/formatters/mail_rule_formatter'
+    autoload :TriageDeck, 'teems/formatters/triage_deck'
+    autoload :DeckContext, 'teems/formatters/deck_items'
+    autoload :TeamsDeckItem, 'teems/formatters/deck_items'
+    autoload :OutlookDeckItem, 'teems/formatters/deck_items'
+    autoload :TEAMS_DECK_BADGES, 'teems/formatters/deck_items'
   end
 
   # CLI commands implementing user-facing functionality
@@ -139,6 +145,9 @@ module Teems
     autoload :Channels, 'teems/commands/channels'
     autoload :Chats, 'teems/commands/chats'
     autoload :ChatsParsing, 'teems/commands/chats'
+    autoload :ChatsDeck, 'teems/commands/chats_deck'
+    autoload :DeckOutput, 'teems/commands/deck_output'
+    autoload :MailDeck, 'teems/commands/mail_deck'
     autoload :Messages, 'teems/commands/messages'
     autoload :MessagesDisplay, 'teems/commands/messages'
     autoload :Send, 'teems/commands/send'

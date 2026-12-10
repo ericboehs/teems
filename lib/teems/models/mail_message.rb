@@ -6,12 +6,14 @@ module Teems
     # of terminal control characters (see Support::ControlChars), whichever way it is shown.
     MailMessage = Data.define(
       :id, :subject, :from, :to, :cc, :received_at, :is_read, :has_attachments, :flagged,
-      :categories, :body_type, :body, :internet_message_id, :web_link, :protection, :folder_id
+      :categories, :body_type, :body, :internet_message_id, :web_link, :protection, :folder_id, :preview
     ) do
       extend Parsing
 
+      def initialize(preview: '', **attrs) = super
+
       def self.from_api(data)
-        new(**header_attrs(data), **body_attrs(data))
+        new(**header_attrs(data), **body_attrs(data), preview: clean(data['bodyPreview']))
       end
 
       def self.header_attrs(data)

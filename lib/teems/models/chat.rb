@@ -101,6 +101,8 @@ module Teems
         chat_type == 'oneOnOne'
       end
 
+      def untitled_one_on_one? = one_on_one? && topic.to_s.strip.empty?
+
       def group?
         chat_type == 'group'
       end

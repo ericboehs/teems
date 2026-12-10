@@ -42,8 +42,9 @@ module Teems
       end
 
       # Newest first; only names FILTERS that every message must match, e.g. [:unread]
-      def messages(folder:, count:, only: [])
-        params = list_params(count).merge('$orderby' => 'receivedDateTime desc', '$filter' => filter(only)).compact
+      def messages(folder:, count:, **query)
+        params = list_params(count, query.fetch(:fields, LIST_FIELDS))
+                 .merge('$orderby' => 'receivedDateTime desc', '$filter' => filter(query.fetch(:only, []))).compact
         parse_messages(collect("#{folder_path(folder)}/messages", params, limit: count))
       end
 
@@ -115,7 +116,9 @@ module Teems
         ['receivedDateTime ge 1900-01-01T00:00:00Z', *FILTERS.values_at(*names)].join(' and ')
       end
 
-      def list_params(count) = { '$top' => count.clamp(1, PAGE_MAX), '$select' => LIST_FIELDS.join(',') }
+      def list_params(count, fields = LIST_FIELDS)
+        { '$top' => count.clamp(1, PAGE_MAX), '$select' => fields.join(',') }
+      end
 
       def collect(path, params, limit:)
         headers = prefer_header
