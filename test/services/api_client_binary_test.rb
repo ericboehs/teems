@@ -116,6 +116,7 @@ class ApiClientBinaryTest < Minitest::Test
     error = assert_raises(Teems::ApiError) { client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account) }
 
     assert_match(/too large/, error.message)
+    assert_predicate error, :too_large?
     assert_equal 0, client.chunks_read
   end
 

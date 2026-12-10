@@ -152,7 +152,7 @@ module Teems
 
       def check_binary_size(bytesize)
         max = ApiClient::MAX_BINARY_BYTES
-        raise ApiError, "Response too large (max #{max} bytes)" if bytesize > max
+        raise ApiError.new("Response too large (max #{max} bytes)", error_code: 'responseTooLarge') if bytesize > max
       end
 
       def raise_http_error(response, body = response.body)

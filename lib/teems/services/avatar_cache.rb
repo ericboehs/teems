@@ -49,14 +49,14 @@ module Teems
         nil
       end
 
-      # Like fetch, but a user with no photo leaves an avatar-<key>.none marker and is not
-      # asked again until it is MISS_TTL old
+      # Like fetch, but a user with no photo, or one too large to download, leaves an
+      # avatar-<key>.none marker and is not asked again until it is MISS_TTL old
       def fetch_unless_missing(users_api, key, size: DEFAULT_SIZE)
         safe = safe_key(key)
         marker = safe && avatar_path(safe, 'none', size: size)
         return nil if !marker || recent_marker?(marker)
 
-        path = fetch(users_api, key, size: size)
+        path = fetch_or_nil_if_too_large(users_api, key, size)
         write_atomic(marker, '') unless path
         path
       end
@@ -68,6 +68,12 @@ module Teems
       end
 
       private
+
+      def fetch_or_nil_if_too_large(users_api, key, size)
+        fetch(users_api, key, size: size)
+      rescue ApiError => e
+        raise unless e.too_large?
+      end
 
       # :reek:LongParameterList
       def store(user_id, bytes, content_type, size:)

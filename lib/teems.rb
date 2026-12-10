@@ -29,6 +29,7 @@ module Teems
     def unauthorized? = status_code == 401
     def forbidden? = status_code == 403
     def rate_limited? = status_code == 429
+    def too_large? = error_code == 'responseTooLarge'
   end
 
   # Error raised when required configuration is missing or invalid

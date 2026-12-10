@@ -253,6 +253,15 @@ module AvatarCacheTests
 
     def marker = File.join(Teems::Support::XdgPaths.new.cache_dir, 'avatars', "avatar-#{USER}.none")
 
+    def too_large_api
+      users_api = FakeUsersApi.new(nil)
+      users_api.define_singleton_method(:photo) do |*, **|
+        @calls += 1
+        raise Teems::ApiError.new('Response too large (max 262144 bytes)', error_code: 'responseTooLarge')
+      end
+      users_api
+    end
+
     def test_a_second_lookup_after_a_miss_makes_no_request
       with_temp_config do
         users_api = FakeUsersApi.new(nil)
@@ -308,6 +317,17 @@ module AvatarCacheTests
 
         assert_nil lookup(users_api)
         refute File.exist?(marker)
+      end
+    end
+
+    def test_a_photo_too_large_to_download_leaves_a_marker
+      with_temp_config do
+        users_api = too_large_api
+
+        assert_nil lookup(users_api)
+        assert_nil Teems::Services::DeckAvatars.new(Teems::Services::AvatarCache.new, users_api).data_uri(USER)
+        assert_equal 1, users_api.calls
+        assert_equal 0, File.size(marker)
       end
     end
   end
