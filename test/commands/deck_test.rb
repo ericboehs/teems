@@ -11,6 +11,8 @@ module DeckCommandTests
   MEETING_ID = '19:meeting_test@thread.v2'
   CHANNEL_ID = '19:channel_test@thread.tacv2'
   ONE_ON_ONE_ID = "19:#{ME_ID}_#{OTHER_ID}@unq.gbl.spaces".freeze
+  FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"
+  PERSIAN = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
   JPEG = { body: "\xFF\xD8\xFFjpgbytes".b, content_type: 'image/jpeg' }.freeze
   CONTACT = 'https://amer.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:'
 
@@ -307,7 +309,7 @@ module DeckCommandTests
     end
   end
 
-  # `teems chats --deck`: avatars, --workspace and the item cap
+  # `teems chats --deck`: avatars, --workspace, the item cap and field cleaning
   class ChatsDeckOptionsTest < Minitest::Test
     include Harness
 
@@ -366,6 +368,22 @@ module DeckCommandTests
 
       assert_equal 25, deck_of(result)['items'].size
       assert_includes result[:stderr], '--deck shows the newest 25 of 30 items'
+    end
+
+    def test_fields_drop_bidi_controls_and_line_separators
+      deck = Teems::Formatters::TriageDeck
+
+      assert_equal 'a b c d e', deck.title("a\u202Ab\u202Ec\u2066d\u2069\u2028\u2029e")
+      assert_equal 'x y', deck.from("x\u2067y")
+    end
+
+    def test_quoted_drops_curly_guillemet_cjk_and_fullwidth_quotes
+      quoted = Teems::Formatters::TriageDeck.quoted(
+        "\u201Ca\u201D \u201Eb\u2018c\u2019 \u00ABd\u00BB \u2039e\u203A \u300Cf\u300D \u300Eg\u300F " \
+        "\uFF02h\uFF02 \uFF07i\uFF07 [j] <k> `l`"
+      )
+
+      assert_equal '"a bc d e f g h i j k l"', quoted
     end
 
     def test_help_documents_deck_and_workspace
@@ -429,13 +447,17 @@ module DeckCommandTests
       assert_equal '"a b c d e f"', quoted
     end
 
-    def test_quoted_drops_curly_guillemet_cjk_and_fullwidth_quotes
-      quoted = Teems::Formatters::TriageDeck.quoted(
-        "\u201Ca\u201D \u201Eb\u2018c\u2019 \u00ABd\u00BB \u2039e\u203A \u300Cf\u300D \u300Eg\u300F " \
-        "\uFF02h\uFF02 \uFF07i\uFF07 [j] <k> `l`"
-      )
+    def test_zwj_emoji_and_zwnj_survive_in_titles_and_message_lines
+      result = run_chats do |api|
+        stub_chats(api, [ng_chat(GROUP_ID, topic: "Team #{FAMILY}")],
+                   GROUP_ID => [ng_message('11', OTHER_ID, "Sam #{FAMILY}", "Hi #{PERSIAN}", 30)])
+      end
+      item = item_for(result, GROUP_ID)
 
-      assert_equal '"a bc d e f g h i j k l"', quoted
+      assert_equal "Team #{FAMILY}", item['title']
+      assert_equal ["Sam #{FAMILY}", "Hi #{PERSIAN}", "Sam #{FAMILY}: Hi #{PERSIAN}"],
+                   item.values_at('from', 'summary', 'body')
+      assert_equal "Reply to \"Team \u{1F468} \u{1F469} \u{1F467}\"", item['reply']['placeholder']
     end
 
     def test_closing_curly_quote_cannot_end_the_prompt_quote

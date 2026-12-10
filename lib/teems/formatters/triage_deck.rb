@@ -13,6 +13,7 @@ module Teems
         https: %r{\Ahttps://\S+\z}
       }.freeze
       QUOTE_LIKE = /[\p{Pi}\p{Pf}\p{Ps}\p{Pe}"\uFF02\uFF07<>`\\]/
+      BREAKS = /[[:space:]\p{Cc}\u202A-\u202E\u2066-\u2069\u2028\u2029]+/
 
       module_function
 
@@ -22,7 +23,7 @@ module Teems
 
       def workspace(name) = checked(name.to_s.strip, :workspace)
 
-      def one_line(text, max) = text.to_s.gsub(/[[:space:]\p{Cc}\p{Cf}]+/, ' ').strip[0, max].rstrip
+      def one_line(text, max) = text.to_s.gsub(BREAKS, ' ').strip[0, max].rstrip
 
       def title(text) = one_line(text, LIMITS[:title])
 
@@ -31,7 +32,7 @@ module Teems
       # A sender-controlled title for a prompt: one line, at most max characters inside double
       # quotes, with no quote-like characters, brackets, backticks or braces to break out of the
       # quotes or the {text} slot
-      def quoted(text, max = 80) = %("#{one_line(text.to_s.gsub(QUOTE_LIKE, ''), max)}")
+      def quoted(text, max = 80) = %("#{one_line(text.to_s.gsub(QUOTE_LIKE, '').gsub(/\p{Cf}/, ' '), max)}")
 
       def summary(text) = one_line(text, LIMITS[:summary])
 
