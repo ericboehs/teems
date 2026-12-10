@@ -12,6 +12,7 @@ module Teems
         avatar: %r{\Adata:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+\z},
         https: %r{\Ahttps://\S+\z}
       }.freeze
+      QUOTE_LIKE = /[\p{Pi}\p{Pf}\p{Ps}\p{Pe}"\uFF02\uFF07<>`\\]/
 
       module_function
 
@@ -28,8 +29,9 @@ module Teems
       def from(name) = one_line(name, LIMITS[:from])
 
       # A sender-controlled title for a prompt: one line, at most max characters inside double
-      # quotes, with no quotes, parens or braces to break out of the quotes or the {text} slot
-      def quoted(text, max = 80) = %("#{one_line(text.to_s.delete('"(){}\\\\'), max)}")
+      # quotes, with no quote-like characters, brackets, backticks or braces to break out of the
+      # quotes or the {text} slot
+      def quoted(text, max = 80) = %("#{one_line(text.to_s.gsub(QUOTE_LIKE, ''), max)}")
 
       def summary(text) = one_line(text, LIMITS[:summary])
 
