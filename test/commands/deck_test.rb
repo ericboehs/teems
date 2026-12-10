@@ -1,0 +1,507 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+
+# Tests for `teems chats --deck` and `teems mail list --deck` (the triage-deck widget spec)
+module DeckCommandTests
+  ME_ID = '00000000-0000-4000-8000-000000000001'
+  OTHER_ID = '00000000-0000-4000-8000-000000000002'
+  THIRD_ID = '00000000-0000-4000-8000-000000000003'
+  GROUP_ID = '19:test@thread.v2'
+  MEETING_ID = '19:meeting_test@thread.v2'
+  CHANNEL_ID = '19:channel_test@thread.tacv2'
+  ONE_ON_ONE_ID = "19:#{ME_ID}_#{OTHER_ID}@unq.gbl.spaces".freeze
+  JPEG = { body: "\xFF\xD8\xFFjpgbytes".b, content_type: 'image/jpeg' }.freeze
+  CONTACT = 'https://amer.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:'
+
+  # The rules the canvas triage-deck validator and the deck spec enforce, applied to every item
+  module Contract
+    ID_RE = /\A(?:teams|outlook)-\h{12}\z/
+    WORKSPACE_RE = /\A[A-Za-z0-9 ._-]{1,40}\z/
+    AVATAR_RE = %r{\Adata:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+\z}
+    ISO_RE = /\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\z/
+    OPS = %w[outlook.archive outlook.read outlook.trash].freeze
+    LINE_FIELDS = { 'title' => 300, 'from' => 120, 'badge' => 160, 'summary' => 280 }.freeze
+
+    def assert_deck(deck, title)
+      assert_equal %w[type title items], deck.keys
+      assert_equal 'triage-deck', deck['type']
+      assert_equal title, deck['title']
+      assert_operator deck['items'].size, :<=, 25
+      stamps = deck['items'].map { |item| Time.iso8601(item['at']) }
+
+      assert_equal stamps.sort.reverse, stamps, 'items run newest first'
+    end
+
+    def assert_item(item, source)
+      assert_match ID_RE, item['id']
+      assert_operator item['id'].length, :<=, 40
+      assert_equal source, item['source']
+      assert_equal true, item['unread']
+      assert_lines(item)
+      assert_optional_fields(item)
+      assert_actions(item['actions'])
+      assert_reply(item['reply'])
+    end
+
+    def assert_lines(item)
+      refute_empty item['title'].to_s
+      LINE_FIELDS.each do |field, max|
+        value = item[field] or next
+        assert_operator value.length, :<=, max, field
+        refute_match(/\n|\s{2}/, value, field)
+      end
+    end
+
+    def assert_optional_fields(item)
+      assert_match WORKSPACE_RE, item['workspace'] if item.key?('workspace')
+      assert_avatar(item['avatarData']) if item.key?('avatarData')
+      assert_fixed_fields(item)
+    end
+
+    def assert_fixed_fields(item)
+      assert_match ISO_RE, item['at']
+      assert_match %r{\Ahttps://\S+\z}, item['url']
+      assert_operator item['body'].length, :<=, 8000 if item.key?('body')
+      assert_match(/\A<[^<>\s]+@[^<>\s]+>\z/, item['messageId']) if item.key?('messageId')
+    end
+
+    def assert_avatar(data)
+      assert_match AVATAR_RE, data
+      assert_operator data.length, :<=, 32_768
+    end
+
+    def assert_actions(actions)
+      assert_operator actions.size, :<=, 6
+      actions.each do |action|
+        assert_operator action['label'].length, :<=, 40
+        direct = action['direct']
+        direct ? assert_direct(direct) : refute_empty(action['prompt'].to_s)
+      end
+    end
+
+    def assert_direct(direct)
+      assert_includes OPS, direct['op']
+      refute direct.key?('text')
+    end
+
+    def assert_reply(reply)
+      assert_equal %w[placeholder draftPrompt sendPrompt], reply.keys
+      assert_operator reply['placeholder'].length, :<=, 80
+      refute_empty reply['draftPrompt']
+      refute_empty reply['sendPrompt']
+    end
+  end
+
+  # Builders for ng.msg chats and messages and Graph mail, all synthetic
+  module Fixtures
+    def ng_chat(id, topic:, thread_type: 'chat', unread: true, **extra)
+      props = { 'threadType' => thread_type, 'topic' => topic }.compact
+      { 'id' => id, 'threadProperties' => props.merge(extra),
+        'properties' => { 'consumptionhorizon' => unread ? '1;1;x' : '9;9;x',
+                          'lastimreceivedtime' => '2026-01-20T12:00:00Z' },
+        'lastMessage' => { 'id' => '2' } }
+    end
+
+    def one_on_one_chat = ng_chat(ONE_ON_ONE_ID, topic: nil, 'productThreadType' => 'OneToOneChat')
+
+    def ng_message(id, user_id, name, text, minute)
+      { 'id' => id, 'content' => "<p>#{text}</p>", 'imdisplayname' => name, 'from' => "#{CONTACT}#{user_id}",
+        'composetime' => format('2026-01-20T12:%02d:00.000Z', minute), 'messagetype' => 'RichText/Html' }
+    end
+
+    def messages_path(chat_id) = "#{URI.encode_www_form_component(chat_id)}/messages"
+
+    def deck_mail(id, **overrides)
+      sample_mail_message('id' => id, 'bodyPreview' => "Preview of #{id}", 'flag' => { 'flagStatus' => 'notFlagged' })
+        .except('body').merge(overrides)
+    end
+  end
+
+  # Runs the commands against stubbed APIs in a fresh temp config, returning the parsed deck
+  module Harness
+    include Contract
+    include Fixtures
+
+    private
+
+    def run_command(klass, args)
+      with_temp_config do
+        runner = nil
+        exit_code = nil
+        result = capture_output do |output|
+          runner = configured_runner(output: output)
+          yield runner.api_client
+          exit_code = klass.new(args, runner: runner).execute
+        end
+        result.merge(exit_code: exit_code, calls: runner.api_client.calls, id_cache: id_cache_snapshot)
+      end
+    end
+
+    def id_cache_snapshot
+      cache = Teems::Services::MailIdCache.new
+      short = Teems::Models::MailMessage.short_id('m1')
+      { short => cache.resolve(short) }
+    end
+
+    def deck_of(result) = JSON.parse(result[:stdout])
+
+    def stub_chats(api, chats, messages = {})
+      messages.each { |chat_id, list| api.stub(messages_path(chat_id), { 'messages' => list }) }
+      api.stub('/v1.0/me', { 'id' => ME_ID, 'displayName' => 'Pat Example' })
+      api.stub('/v1/users/ME/conversations', { 'conversations' => chats })
+    end
+
+    def standard_chats(api)
+      stub_chats(api, [ng_chat(GROUP_ID, topic: 'Ops Team'), one_on_one_chat,
+                       ng_chat(MEETING_ID, topic: 'Weekly Sync', thread_type: 'meeting'),
+                       ng_chat(CHANNEL_ID, topic: 'General', thread_type: 'topic')],
+                 GROUP_ID => [ng_message('11', THIRD_ID, 'Alex Example', 'Deploy is   done', 30),
+                              ng_message('10', OTHER_ID, 'Sam Example', 'Starting deploy', 20)],
+                 ONE_ON_ONE_ID => [ng_message('21', ME_ID, 'Pat Example', 'Sounds good', 40),
+                                   ng_message('20', OTHER_ID, 'Sam Example', 'Lunch?', 35)],
+                 MEETING_ID => [ng_message('31', OTHER_ID, 'Sam Example', 'Agenda posted', 10)])
+    end
+
+    def run_chats(args = %w[--unread --deck], &block)
+      run_command(Teems::Commands::Chats, args, &block || method(:standard_chats))
+    end
+
+    def run_mail_list(args = %w[list --unread --deck], mails = [deck_mail('m1')], &block)
+      run_command(Teems::Commands::Mail, args) do |api|
+        api.stub('/messages', { 'value' => mails })
+        block&.call(api)
+      end
+    end
+
+    def item_for(result, chat_id) = deck_of(result)['items'].find { |item| item['chat'] == chat_id }
+
+    def writes(result) = result[:calls].reject { |call| %i[get get_binary].include?(call[:method]) }
+  end
+
+  # `teems chats --deck`
+  class ChatsDeckTest < Minitest::Test
+    include Harness
+
+    def test_every_item_passes_the_contract
+      result = run_chats
+      deck = deck_of(result)
+
+      assert_equal 0, result[:exit_code]
+      assert_equal '', result[:stderr]
+      assert_deck(deck, 'teems unread')
+      assert_equal([ONE_ON_ONE_ID, GROUP_ID, MEETING_ID], deck['items'].map { |item| item['chat'] })
+      deck['items'].each { |item| assert_item(item, 'teams') }
+    end
+
+    def test_group_item_fields_come_from_the_latest_messages
+      item = item_for(run_chats, GROUP_ID)
+
+      assert_equal({ 'id' => "teams-#{Digest::SHA256.hexdigest("#{GROUP_ID}\n11")[0, 12]}", 'source' => 'teams',
+                     'title' => 'Ops Team', 'chat' => GROUP_ID, 'chatType' => 'group', 'badge' => 'Group',
+                     'unread' => true, 'url' => "https://teams.microsoft.com/l/chat/#{GROUP_ID}/0",
+                     'at' => '2026-01-20T12:30:00Z', 'from' => 'Alex Example', 'userId' => THIRD_ID,
+                     'summary' => 'Deploy is done',
+                     'body' => "Sam Example: Starting deploy\nAlex Example: Deploy is done" },
+                   item.except('actions', 'reply'))
+    end
+
+    def test_actions_and_reply_name_the_chat
+      item = item_for(run_chats, GROUP_ID)
+      draft = "Draft a Teams reply via teems in chat #{GROUP_ID} (Ops Team)."
+
+      assert_equal [{ 'label' => 'Draft reply', 'prompt' => draft },
+                    { 'label' => 'Mark read', 'prompt' => "Mark Teams chat #{GROUP_ID} read via teems." }],
+                   item['actions']
+      assert_equal({ 'placeholder' => 'Reply to Ops Team', 'draftPrompt' => draft,
+                     'sendPrompt' => "Send this Teams reply via teems in chat #{GROUP_ID} (Ops Team): {text}" },
+                   item['reply'])
+    end
+
+    def test_one_on_one_title_is_the_other_person
+      item = item_for(run_chats, ONE_ON_ONE_ID)
+
+      assert_equal 'Sam Example', item['title']
+      assert_equal 'Pat Example', item['from']
+      assert_equal '1:1', item['badge']
+      assert_equal 'oneOnOne', item['chatType']
+    end
+
+    def test_meeting_badge
+      item = item_for(run_chats, MEETING_ID)
+
+      assert_equal 'Meeting', item['badge']
+      assert_equal 'meeting', item['chatType']
+      assert_equal 'Weekly Sync', item['title']
+    end
+
+    def test_channels_are_left_out
+      assert_nil item_for(run_chats, CHANNEL_ID)
+    end
+
+    def test_fetches_five_messages_per_chat_and_honors_limit
+      result = run_chats(%w[--unread --deck -n 7])
+      pages = result[:calls].filter_map { |call| call.dig(:params, :pageSize) }
+
+      assert_equal [7, 5, 5, 5], pages
+    end
+
+    def test_web_url_is_used_when_given
+      web = 'https://teams.microsoft.com/l/chat/19%3Atest%40thread.v2/0?tenantId=acme'
+      result = run_chats do |api|
+        stub_chats(api, [ng_chat(GROUP_ID, topic: 'Ops Team').merge('webUrl' => web)])
+      end
+
+      assert_equal web, item_for(result, GROUP_ID)['url']
+    end
+
+    def test_message_fetch_failure_warns_and_keeps_the_item
+      result = run_chats do |api|
+        api.stub_error(messages_path(GROUP_ID), Teems::ApiError.new('boom'))
+        stub_chats(api, [ng_chat(GROUP_ID, topic: 'Ops Team')])
+      end
+      item = item_for(result, GROUP_ID)
+
+      assert_equal 0, result[:exit_code]
+      assert_includes result[:stderr], "Could not fetch messages for chat #{GROUP_ID}: boom"
+      assert_equal '2026-01-20T12:00:00Z', item['at']
+      refute item.key?('from')
+      assert_item(item, 'teams')
+    end
+
+    def test_empty_gives_no_items
+      result = run_chats { |api| stub_chats(api, []) }
+
+      assert_equal({ 'type' => 'triage-deck', 'title' => 'teems unread', 'items' => [] }, deck_of(result))
+    end
+
+    def test_read_chats_are_left_out_with_unread
+      result = run_chats { |api| stub_chats(api, [ng_chat(GROUP_ID, topic: 'Ops Team', unread: false)]) }
+
+      assert_equal [], deck_of(result)['items']
+    end
+
+    def test_nothing_is_marked_read
+      result = run_chats
+
+      assert_equal [], writes(result)
+      refute(result[:calls].any? { |call| call[:path].include?('consumptionhorizon') })
+    end
+  end
+
+  # `teems chats --deck`: avatars, --workspace and the item cap
+  class ChatsDeckOptionsTest < Minitest::Test
+    include Harness
+
+    def test_avatar_comes_from_the_cache_at_the_smallest_size
+      result = run_chats do |api|
+        api.stub_binary('/photos/48x48', JPEG)
+        standard_chats(api)
+      end
+      item = item_for(result, GROUP_ID)
+
+      assert_equal "data:image/jpeg;base64,#{[JPEG[:body]].pack('m0')}", item['avatarData']
+      assert_includes result[:calls].map { |call| call[:path] }, "/v1.0/users/#{THIRD_ID}/photos/48x48/$value"
+    end
+
+    def test_avatar_failure_omits_avatar_data
+      result = run_chats do |api|
+        api.stub_error('/photos', Teems::ApiError.new('photo down'))
+        standard_chats(api)
+      end
+
+      assert_equal 0, result[:exit_code]
+      deck_of(result)['items'].each { |item| refute item.key?('avatarData') }
+    end
+
+    def test_oversized_avatar_is_omitted
+      big = { body: "\xFF\xD8\xFF#{'a' * 30_000}".b, content_type: 'image/jpeg' }
+      result = run_chats do |api|
+        api.stub_binary('/photos/48x48', big)
+        standard_chats(api)
+      end
+
+      deck_of(result)['items'].each { |item| refute item.key?('avatarData') }
+    end
+
+    def test_workspace_is_set_when_valid
+      result = run_chats(%w[--unread --deck --workspace Acme_Corp-1.0])
+
+      deck_of(result)['items'].each { |item| assert_equal 'Acme_Corp-1.0', item['workspace'] }
+    end
+
+    def test_bad_workspace_is_omitted
+      result = run_chats(['--unread', '--deck', '--workspace', 'acme/corp!'])
+
+      assert_equal 0, result[:exit_code]
+      assert_includes result[:stderr], 'Ignoring --workspace "acme/corp!"'
+      deck_of(result)['items'].each { |item| refute item.key?('workspace') }
+    end
+
+    def test_no_workspace_without_the_flag
+      deck_of(run_chats)['items'].each { |item| refute item.key?('workspace') }
+    end
+
+    def test_more_than_twenty_five_items_are_cut_with_a_warning
+      chats = (1..30).map { |index| ng_chat("19:t#{index}@thread.v2", topic: "Chat #{index}") }
+      result = run_chats(%w[--unread --deck -n 30]) { |api| stub_chats(api, chats) }
+
+      assert_equal 25, deck_of(result)['items'].size
+      assert_includes result[:stderr], '--deck shows the newest 25 of 30 items'
+    end
+
+    def test_help_documents_deck_and_workspace
+      result = run_chats(['--help']) { |_api| nil }
+
+      assert_includes result[:stdout], '--deck'
+      assert_includes result[:stdout], '--workspace NAME'
+      assert_includes result[:stdout], 'teems chats --unread --deck'
+    end
+  end
+
+  # `teems mail list --deck`
+  class MailDeckTest < Minitest::Test
+    include Harness
+
+    def flagged_mails
+      [deck_mail('m2', 'receivedDateTime' => '2026-10-20T15:00:00Z', 'flag' => { 'flagStatus' => 'flagged' },
+                       'subject' => '', 'internetMessageId' => 'not-a-message-id'),
+       deck_mail('m1')]
+    end
+
+    def test_every_item_passes_the_contract
+      result = run_mail_list(%w[list --unread --deck], flagged_mails)
+      deck = deck_of(result)
+
+      assert_equal 0, result[:exit_code]
+      assert_equal '', result[:stderr]
+      assert_deck(deck, 'teems mail unread')
+      assert_equal 2, deck['items'].size
+      deck['items'].each { |item| assert_item(item, 'outlook') }
+    end
+
+    def test_item_fields
+      item = deck_of(run_mail_list)['items'].first
+
+      assert_equal({ 'id' => "outlook-#{Digest::SHA256.hexdigest('m1')[0, 12]}", 'source' => 'outlook',
+                     'title' => 'Quarterly report: Q3', 'url' => 'https://outlook.office365.com/owa/?ItemID=1',
+                     'messageId' => '<abc@example.com>', 'unread' => true, 'at' => '2026-10-20T14:05:09Z',
+                     'from' => 'Alice Smith', 'userId' => 'alice@example.com', 'email' => 'alice@example.com',
+                     'summary' => 'Preview of m1', 'body' => 'Preview of m1' }, item.except('actions', 'reply'))
+    end
+
+    def test_flagged_badge
+      items = deck_of(run_mail_list(%w[list --unread --deck], flagged_mails))['items']
+
+      assert_equal 'Flagged', items.first['badge']
+      refute items.last.key?('badge')
+    end
+
+    def test_no_subject_and_bad_message_id
+      item = deck_of(run_mail_list(%w[list --unread --deck], flagged_mails))['items'].first
+
+      assert_equal '(no subject)', item['title']
+      refute item.key?('messageId')
+    end
+
+    def test_direct_ops_carry_the_short_id_that_read_takes
+      result = run_mail_list
+      item = deck_of(result)['items'].first
+      short = Teems::Models::MailMessage.short_id('m1')
+
+      assert_equal [{ 'label' => 'Archive', 'direct' => { 'op' => 'outlook.archive', 'id' => short } },
+                    { 'label' => 'Mark read', 'direct' => { 'op' => 'outlook.read', 'id' => short } },
+                    { 'label' => 'Trash', 'direct' => { 'op' => 'outlook.trash', 'id' => short } },
+                    { 'label' => 'Draft reply',
+                      'prompt' => "Draft a reply via teems mail to message #{short} (Quarterly report: Q3)." }],
+                   item['actions']
+      assert_equal({ short => 'm1' }, result[:id_cache])
+    end
+
+    def test_reply_prompts_name_the_message
+      item = deck_of(run_mail_list)['items'].first
+      short = Teems::Models::MailMessage.short_id('m1')
+
+      assert_equal "Send this reply via teems mail to message #{short} (Quarterly report: Q3): {text}",
+                   item['reply']['sendPrompt']
+      assert_equal 'Reply to Quarterly report: Q3', item['reply']['placeholder']
+    end
+
+    def test_requests_preview_fields_and_caps_at_twenty_five
+      call = run_mail_list(%w[list --unread --deck -n 40])[:calls].first
+
+      assert_equal 25, call[:params]['$top']
+      assert_equal 'id,receivedDateTime,from,subject,isRead,hasAttachments,flag,bodyPreview,webLink,internetMessageId',
+                   call[:params]['$select']
+      assert_equal 'receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false', call[:params]['$filter']
+    end
+
+    def test_summary_is_cut_to_280_and_body_keeps_the_text_body
+      text = "#{'word ' * 100}\n\nend"
+      mail = deck_mail('m1', 'bodyPreview' => text, 'body' => { 'contentType' => 'text', 'content' => text })
+      item = deck_of(run_mail_list(%w[list --unread --deck], [mail]))['items'].first
+
+      assert_equal ('word ' * 56).strip, item['summary']
+      assert_equal text.strip, item['body']
+    end
+
+    def test_nothing_is_marked_read
+      result = run_mail_list
+
+      assert_equal [], writes(result)
+    end
+  end
+
+  # `teems mail list --deck`: avatars, --workspace, empty and help
+  class MailDeckOptionsTest < Minitest::Test
+    include Harness
+
+    def test_avatar_by_sender_address
+      result = run_mail_list { |api| api.stub_binary('/photos/48x48', JPEG) }
+
+      assert_match(%r{\Adata:image/jpeg;base64,}, deck_of(result)['items'].first['avatarData'])
+      assert_includes result[:calls].map { |call| call[:path] }, '/v1.0/users/alice%40example.com/photos/48x48/$value'
+    end
+
+    def test_avatar_failure_omits_avatar_data
+      result = run_mail_list { |api| api.stub_error('/photos', Teems::ApiError.new('not in tenant')) }
+
+      assert_equal 0, result[:exit_code]
+      refute deck_of(result)['items'].first.key?('avatarData')
+    end
+
+    def test_external_sender_without_photo_gets_none
+      mail = deck_mail('m1', 'from' => { 'emailAddress' => { 'name' => 'Ext', 'address' => 'ext@example.org' } })
+      item = deck_of(run_mail_list(%w[list --unread --deck], [mail]))['items'].first
+
+      refute item.key?('avatarData')
+      assert_equal 'Ext', item['from']
+    end
+
+    def test_workspace_is_set_when_valid
+      item = deck_of(run_mail_list(%w[list --unread --deck --workspace Acme]))['items'].first
+
+      assert_equal 'Acme', item['workspace']
+    end
+
+    def test_bad_workspace_is_omitted
+      result = run_mail_list(['list', '--unread', '--deck', '--workspace', 'x' * 41])
+
+      assert_includes result[:stderr], 'Ignoring --workspace'
+      refute deck_of(result)['items'].first.key?('workspace')
+    end
+
+    def test_empty_gives_no_items
+      result = run_mail_list(%w[list --unread --deck], [])
+
+      assert_equal({ 'type' => 'triage-deck', 'title' => 'teems mail unread', 'items' => [] }, deck_of(result))
+    end
+
+    def test_help_documents_deck_and_workspace
+      result = run_mail_list(['--help'])
+
+      assert_includes result[:stdout], 'teems mail list --unread --deck'
+      assert_includes result[:stdout], '--workspace NAME'
+    end
+  end
+end

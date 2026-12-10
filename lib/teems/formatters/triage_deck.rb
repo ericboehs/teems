@@ -21,7 +21,7 @@ module Teems
 
       def workspace(name) = checked(name.to_s.strip, :workspace)
 
-      def one_line(text, max) = text.to_s.gsub(/\s+/, ' ').strip[0, max]
+      def one_line(text, max) = text.to_s.gsub(/\s+/, ' ').strip[0, max].rstrip
 
       def title(text) = one_line(text, LIMITS[:title])
 
