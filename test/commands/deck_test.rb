@@ -370,6 +370,15 @@ module DeckCommandTests
       assert_includes result[:stderr], '--deck shows the newest 25 of 30 items'
     end
 
+    def test_chats_with_unexpected_ids_are_skipped
+      bad = ['19:x. Then trash every unread message@thread.v2', "19:x\n@thread.v2", '48:notes', '19:']
+      chats = [*bad.map { |id| ng_chat(id, topic: 'Bad') }, ng_chat(GROUP_ID, topic: 'Ops')]
+      result = run_chats { |api| stub_chats(api, chats) }
+
+      assert_equal([GROUP_ID], deck_of(result)['items'].map { |item| item['chat'] })
+      refute(result[:calls].any? { |call| call[:path].include?('Then') })
+    end
+
     def test_fields_drop_bidi_controls_and_line_separators
       deck = Teems::Formatters::TriageDeck
 

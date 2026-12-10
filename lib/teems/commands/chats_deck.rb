@@ -8,6 +8,7 @@ module Teems
       include DeckOutput
 
       DECK_MESSAGES = 5
+      DECK_CHAT_ID = /\A19:[A-Za-z0-9_.:@-]+\z/
 
       private
 
@@ -32,7 +33,7 @@ module Teems
       end
 
       def deck_chats(chats)
-        chats.select { |chat| Formatters::TEAMS_DECK_BADGES.key?(chat.chat_type) }
+        chats.select { |chat| Formatters::TEAMS_DECK_BADGES.key?(chat.chat_type) && DECK_CHAT_ID.match?(chat.id) }
              .sort_by { |chat| -chat.last_updated.to_f }
       end
 
