@@ -406,6 +406,12 @@ module DeckCommandTests
                    item['reply'])
     end
 
+    def test_quoted_drops_unicode_breaks_invisible_characters_and_backslashes
+      quoted = Teems::Formatters::TriageDeck.quoted("a\u2028b\u0085c\u200Bd\u202Ee\uFEFFf\\")
+
+      assert_equal '"a b c d e f"', quoted
+    end
+
     def test_unknown_me_does_not_guess_the_other_person
       result = run_chats do |api|
         api.stub_error('/v1.0/me', Teems::ApiError.new('me down'))

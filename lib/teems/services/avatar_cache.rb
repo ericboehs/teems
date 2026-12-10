@@ -121,7 +121,7 @@ module Teems
       end
 
       def recent_marker?(path)
-        File.file?(path) && !File.symlink?(path) && Time.now - File.mtime(path) < MISS_TTL
+        File.file?(path) && !File.symlink?(path) && (0...MISS_TTL).cover?(Time.now - File.mtime(path))
       end
 
       def avatars_dir = File.join(@paths.cache_dir, 'avatars')

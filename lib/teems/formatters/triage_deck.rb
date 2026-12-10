@@ -21,7 +21,7 @@ module Teems
 
       def workspace(name) = checked(name.to_s.strip, :workspace)
 
-      def one_line(text, max) = text.to_s.gsub(/\s+/, ' ').strip[0, max].rstrip
+      def one_line(text, max) = text.to_s.gsub(/[[:space:]\p{Cc}\p{Cf}]+/, ' ').strip[0, max].rstrip
 
       def title(text) = one_line(text, LIMITS[:title])
 
@@ -29,7 +29,7 @@ module Teems
 
       # A sender-controlled title for a prompt: one line, at most max characters inside double
       # quotes, with no quotes, parens or braces to break out of the quotes or the {text} slot
-      def quoted(text, max = 80) = %("#{one_line(text.to_s.delete('"(){}'), max)}")
+      def quoted(text, max = 80) = %("#{one_line(text.to_s.delete('"(){}\\\\'), max)}")
 
       def summary(text) = one_line(text, LIMITS[:summary])
 

@@ -278,6 +278,19 @@ module AvatarCacheTests
       end
     end
 
+    def test_a_miss_dated_in_the_future_is_asked_again
+      with_temp_config do
+        users_api = FakeUsersApi.new(nil)
+        lookup(users_api)
+        ahead = Time.now + (2 * 24 * 60 * 60)
+        File.utime(ahead, ahead, marker)
+
+        lookup(users_api)
+
+        assert_equal 2, users_api.calls
+      end
+    end
+
     def test_a_photo_found_later_clears_the_marker
       with_temp_config do
         lookup(FakeUsersApi.new(nil))
