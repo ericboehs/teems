@@ -438,11 +438,12 @@ module DeckCommandTests
 
     def test_summary_is_cut_to_280_and_body_keeps_the_text_body
       text = "#{'word ' * 100}\n\nend"
-      mail = deck_mail('m1', 'bodyPreview' => text, 'body' => { 'contentType' => 'text', 'content' => text })
+      full = "#{text}\n\nSigned, Sam"
+      mail = deck_mail('m1', 'bodyPreview' => text, 'body' => { 'contentType' => 'text', 'content' => full })
       item = deck_of(run_mail_list(%w[list --unread --deck], [mail]))['items'].first
 
       assert_equal ('word ' * 56).strip, item['summary']
-      assert_equal text.strip, item['body']
+      assert_equal full, item['body']
     end
 
     def test_nothing_is_marked_read
