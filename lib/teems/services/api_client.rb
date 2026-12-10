@@ -91,35 +91,29 @@ module Teems
 
       def run_binary_request(path, http, req)
         track_request(path)
-        response, body, bytesize = stream_binary(http, req)
+        response, body = stream_binary(http, req)
         @callbacks[:on_response]&.call(path, response.code)
-        handle_binary_response(response, body: body, bytesize: bytesize)
+        handle_binary_response(response, body: body)
       rescue *ApiClient::NETWORK_ERRORS => e
         raise ApiError, "Network error: #{e.message}"
       end
 
       # Reads the response body in chunks as they arrive, keeping at most MAX_BINARY_BYTES of
-      # it; bytesize keeps counting past that so an oversized body is still reported as too
-      # large rather than silently truncated
+      # it; an oversized body is reported as too large rather than silently truncated
       def stream_binary(http, req)
         body = +''.b
-        bytesize = 0
-        response = http.request(req) { |res| bytesize = read_capped_body(res, body) }
-        [response, body, bytesize]
+        response = http.request(req) { |res| read_capped_body(res, body) }
+        [response, body]
       end
 
-      # Appends each chunk to body only while still under the cap, but keeps counting past it
-      # so an oversized body is reported rather than silently truncated
+      # Refuses a Content-Length over the cap before reading, and stops reading (dropping the
+      # connection) as soon as the chunks run past it, so an oversized body is never downloaded
       def read_capped_body(response, body)
-        bytesize = 0
-        response.read_body { |chunk| bytesize = accumulate_chunk(body, bytesize, chunk) }
-        bytesize
-      end
-
-      def accumulate_chunk(body, bytesize, chunk)
-        bytesize += chunk.bytesize
-        body << chunk if bytesize <= ApiClient::MAX_BINARY_BYTES
-        bytesize
+        check_binary_size(response['Content-Length'].to_i)
+        response.read_body do |chunk|
+          check_binary_size(body.bytesize + chunk.bytesize)
+          body << chunk
+        end
       end
     end
 
@@ -139,23 +133,26 @@ module Teems
 
       # Like handle_response, but for a raw binary body (an avatar photo): no JSON parsing,
       # a missing photo (404 ImageNotFound) answers nil instead of raising, and an oversized
-      # body is rejected rather than held in memory. body/bytesize default to the already-read
-      # response (for callers with one in hand); get_binary passes the two it got from
-      # streaming, where body is capped but bytesize keeps counting past the cap
+      # body is rejected rather than held in memory. body defaults to the already-read response
+      # (for callers with one in hand); get_binary passes the capped body it streamed
       # :reek:FeatureEnvy (just reads the raw response)
-      def handle_binary_response(response, body: response.body.to_s, bytesize: body.bytesize)
+      def handle_binary_response(response, body: response.body.to_s)
         return nil if response.is_a?(Net::HTTPNotFound)
-        return binary_body(response, body, bytesize) if response.is_a?(Net::HTTPSuccess)
+        return binary_body(response, body) if response.is_a?(Net::HTTPSuccess)
 
         raise_http_error(response, body)
       end
 
-      # :reek:FeatureEnvy (just reads the raw response) :reek:LongParameterList
-      def binary_body(response, body, bytesize)
-        max = ApiClient::MAX_BINARY_BYTES
-        raise ApiError, "Response too large (max #{max} bytes)" if bytesize > max
+      # :reek:FeatureEnvy (just reads the raw response)
+      def binary_body(response, body)
+        check_binary_size(body.bytesize)
 
         { body: body, content_type: response['Content-Type'].to_s }
+      end
+
+      def check_binary_size(bytesize)
+        max = ApiClient::MAX_BINARY_BYTES
+        raise ApiError, "Response too large (max #{max} bytes)" if bytesize > max
       end
 
       def raise_http_error(response, body = response.body)

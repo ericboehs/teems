@@ -88,6 +88,37 @@ class ApiClientBinaryTest < Minitest::Test
     assert_match(/too large/, error.message)
   end
 
+  CHUNK = 64 * 1024
+
+  def test_get_binary_keeps_a_body_at_the_cap_sent_in_chunks
+    at_cap = 'x' * Teems::Services::ApiClient::MAX_BINARY_BYTES
+    client = StubbedBinaryClient.new(body: at_cap, chunk: CHUNK)
+    result = client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account)
+
+    assert_equal 4, client.chunks_read
+    assert_equal at_cap.bytesize, result[:body].bytesize
+  end
+
+  def test_get_binary_stops_reading_chunks_once_past_the_cap
+    oversized = 'x' * (Teems::Services::ApiClient::MAX_BINARY_BYTES * 4)
+    client = StubbedBinaryClient.new(body: oversized, chunk: CHUNK)
+
+    error = assert_raises(Teems::ApiError) { client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account) }
+
+    assert_match(/too large/, error.message)
+    assert_equal 5, client.chunks_read
+  end
+
+  def test_get_binary_refuses_an_oversized_content_length_before_reading
+    length = (Teems::Services::ApiClient::MAX_BINARY_BYTES + 1).to_s
+    client = StubbedBinaryClient.new(chunk: CHUNK, headers: { 'Content-Length' => length })
+
+    error = assert_raises(Teems::ApiError) { client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account) }
+
+    assert_match(/too large/, error.message)
+    assert_equal 0, client.chunks_read
+  end
+
   private
 
   def exposed_client
@@ -105,27 +136,33 @@ class ApiClientBinaryTest < Minitest::Test
   # ApiClient subclass that stubs the HTTP connection to return a canned binary response
   class StubbedBinaryClient < Teems::Services::ApiClient
     attr_reader :last_request
+    attr_accessor :chunks_read
 
-    def initialize(not_found: false, body: 'binarydata')
+    def initialize(not_found: false, body: 'binarydata', chunk: nil, headers: {})
       super()
       @not_found = not_found
       @body = body
+      @chunk = chunk
+      @headers = headers
+      @chunks_read = 0
     end
 
     private
 
     def get_http_for_endpoint(_endpoint_key)
-      FakeHttp.new(self, @not_found, @body)
+      FakeHttp.new(self, @not_found, @body, chunk: @chunk, headers: @headers)
     end
 
     # Minimal fake HTTP that records the request and returns a canned binary response,
     # yielding it to a block the way Net::HTTP does when streaming (get_binary relies on
     # that to read the body in capped chunks instead of all at once)
     class FakeHttp
-      def initialize(client, not_found, body = 'binarydata')
+      def initialize(client, not_found, body = 'binarydata', chunk: nil, headers: {})
         @client = client
         @not_found = not_found
         @body = body
+        @chunk = chunk || [body.bytesize, 1].max
+        @headers = headers
       end
 
       def request(req)
@@ -138,19 +175,32 @@ class ApiClientBinaryTest < Minitest::Test
       private
 
       def build_ok_response
-        streaming_response('200', 'OK', @body, 'Content-Type' => 'image/jpeg')
+        streaming_response('200', 'OK', @body, { 'Content-Type' => 'image/jpeg' }.merge(@headers))
       end
 
       def build_not_found_response
         streaming_response('404', 'Not Found', '{"error":{"code":"ImageNotFound"}}')
       end
 
-      # A response whose #read_body yields the whole canned body as one chunk, like a real
-      # streamed response would yield chunks as they arrive off the socket
+      # A response whose #read_body yields the canned body in chunks (one by default), like a
+      # real streamed response would yield chunks as they arrive off the socket
       def streaming_response(code, message, body, headers = {})
         response = Net::HTTPResponse::CODE_TO_OBJ[code].new('1.1', code, message)
         headers.each { |name, value| response[name] = value }
-        response.define_singleton_method(:read_body) { |&block| block ? block.call(body) : body }
+        stream_chunks(response, body)
+      end
+
+      def stream_chunks(response, body)
+        client = @client
+        chunks = (0...body.bytesize).step(@chunk).map { |start| body.byteslice(start, @chunk) }
+        response.define_singleton_method(:read_body) do |&block|
+          return body unless block
+
+          chunks.each do |chunk|
+            client.chunks_read += 1
+            block.call(chunk)
+          end
+        end
         response
       end
     end
