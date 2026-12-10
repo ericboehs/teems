@@ -395,6 +395,14 @@ module DeckCommandTests
       assert_equal '"a bc d e f g h i j k l"', quoted
     end
 
+    def test_quoted_drops_ditto_mark_and_ornament_quotes_and_fullwidth_brackets
+      quoted = Teems::Formatters::TriageDeck.quoted(
+        "\u2033a\u2036 \u05F4b\u3003 \u02DDc \u275Dd\u275E \u{1F676}e\u{1F678} \uFF40f\uFF1Cg\uFF1E\uFE64h\uFE65"
+      )
+
+      assert_equal '"a b c d e fgh"', quoted
+    end
+
     def test_help_documents_deck_and_workspace
       result = run_chats(['--help']) { |_api| nil }
 

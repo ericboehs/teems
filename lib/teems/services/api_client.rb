@@ -108,11 +108,16 @@ module Teems
 
       # Refuses a Content-Length over the cap before reading, and stops reading (dropping the
       # connection) as soon as the chunks run past it, so an oversized body is never downloaded
+      # An error reply is never refused for its size: its body is kept up to the cap and the
+      # rest dropped, so a large 401 or 404 still reaches the token refresh or the fallback
+      # :reek:FeatureEnvy (it reads one streamed response into one buffer)
       def read_capped_body(response, body)
-        check_binary_size(response['Content-Length'].to_i)
+        success = response.is_a?(Net::HTTPSuccess)
+        check_binary_size(response['Content-Length'].to_i) if success
         response.read_body do |chunk|
-          check_binary_size(body.bytesize + chunk.bytesize)
-          body << chunk
+          held = body.bytesize
+          check_binary_size(held + chunk.bytesize) if success
+          body << chunk.byteslice(0, [ApiClient::MAX_BINARY_BYTES - held, 0].max)
         end
       end
     end

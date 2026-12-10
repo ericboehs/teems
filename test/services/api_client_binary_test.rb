@@ -120,6 +120,13 @@ class ApiClientBinaryTest < Minitest::Test
     assert_equal 0, client.chunks_read
   end
 
+  def test_get_binary_does_not_refuse_an_error_reply_for_its_size
+    length = (Teems::Services::ApiClient::MAX_BINARY_BYTES * 2).to_s
+    client = StubbedBinaryClient.new(not_found: true, chunk: CHUNK, headers: { 'Content-Length' => length })
+
+    assert_nil client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account)
+  end
+
   private
 
   def exposed_client
@@ -180,7 +187,7 @@ class ApiClientBinaryTest < Minitest::Test
       end
 
       def build_not_found_response
-        streaming_response('404', 'Not Found', '{"error":{"code":"ImageNotFound"}}')
+        streaming_response('404', 'Not Found', '{"error":{"code":"ImageNotFound"}}', @headers)
       end
 
       # A response whose #read_body yields the canned body in chunks (one by default), like a

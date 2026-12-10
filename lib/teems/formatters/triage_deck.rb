@@ -12,7 +12,11 @@ module Teems
         avatar: %r{\Adata:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+\z},
         https: %r{\Ahttps://\S+\z}
       }.freeze
-      QUOTE_LIKE = /[\p{Pi}\p{Pf}\p{Ps}\p{Pe}"\uFF02\uFF07<>`\\]/
+      # Quote classes, ditto marks and ornament quotes, fullwidth and small backtick and angles
+      QUOTE_LIKE = Regexp.union(
+        /[\p{Pi}\p{Pf}\p{Ps}\p{Pe}"\uFF02\uFF07<>`\\]/,
+        /[\u2033\u2036\u05F4\u3003\u02DD\u275D\u275E\u{1F676}-\u{1F678}\uFF40\uFF1C\uFF1E\uFE64\uFE65]/
+      )
       BREAKS = /[[:space:]\p{Cc}\u202A-\u202E\u2066-\u2069\u2028\u2029]+/
 
       module_function
