@@ -9,6 +9,7 @@ module Teems
     class AvatarCache
       MAX_BYTES = 256 * 1024
       DEFAULT_SIZE = '48x48'
+      MISS_TTL = 24 * 60 * 60
 
       EXTENSIONS = {
         'image/jpeg' => 'jpg', 'image/png' => 'png',
@@ -48,6 +49,18 @@ module Teems
         nil
       end
 
+      # Like fetch, but a user with no photo leaves an avatar-<key>.none marker and is not
+      # asked again until it is MISS_TTL old
+      def fetch_unless_missing(users_api, key, size: DEFAULT_SIZE)
+        safe = safe_key(key)
+        marker = safe && avatar_path(safe, 'none', size: size)
+        return nil if !marker || recent_marker?(marker)
+
+        path = fetch(users_api, key, size: size)
+        write_atomic(marker, '') unless path
+        path
+      end
+
       # :reek:UtilityFunction (pure and easy to test standalone)
       def data_uri(path)
         mime = MIME_TYPES[File.extname(path).delete_prefix('.')] || 'application/octet-stream'
@@ -68,6 +81,7 @@ module Teems
         path = avatar_path(safe, ext, size: size)
         write_atomic(path, bytes)
         remove_stale(safe, ext, size: size)
+        FileUtils.rm_f(avatar_path(safe, 'none', size: size))
         path
       end
 
@@ -104,6 +118,10 @@ module Teems
       def avatar_path(safe, ext, size: DEFAULT_SIZE)
         suffix = size == DEFAULT_SIZE ? '' : "-#{size}"
         File.join(avatars_dir, "avatar-#{safe}#{suffix}.#{ext}")
+      end
+
+      def recent_marker?(path)
+        File.file?(path) && !File.symlink?(path) && Time.now - File.mtime(path) < MISS_TTL
       end
 
       def avatars_dir = File.join(@paths.cache_dir, 'avatars')

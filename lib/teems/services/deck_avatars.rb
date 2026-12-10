@@ -23,7 +23,7 @@ module Teems
 
       def lookup(user_id)
         cache = @cache
-        path = cache.fetch(@users_api, user_id, size: SIZE)
+        path = cache.fetch_unless_missing(@users_api, user_id, size: SIZE)
         path && Formatters::TriageDeck.avatar(cache.data_uri(path))
       rescue StandardError
         nil

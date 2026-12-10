@@ -242,4 +242,60 @@ module AvatarCacheTests
       end
     end
   end
+
+  # Tests for the miss marker that deck avatar lookups leave after a 404
+  class MissMarkerTest < Minitest::Test
+    USER = '00000000-0000-4000-8000-000000000002'
+
+    def lookup(users_api)
+      Teems::Services::DeckAvatars.new(Teems::Services::AvatarCache.new, users_api).data_uri(USER)
+    end
+
+    def marker = File.join(Teems::Support::XdgPaths.new.cache_dir, 'avatars', "avatar-#{USER}.none")
+
+    def test_a_second_lookup_after_a_miss_makes_no_request
+      with_temp_config do
+        users_api = FakeUsersApi.new(nil)
+
+        assert_nil lookup(users_api)
+        assert_nil lookup(users_api)
+        assert_equal 1, users_api.calls
+        assert_equal 0o600, File.stat(marker).mode & 0o777
+        assert_equal 0, File.size(marker)
+      end
+    end
+
+    def test_a_miss_older_than_a_day_is_asked_again
+      with_temp_config do
+        users_api = FakeUsersApi.new(nil)
+        lookup(users_api)
+        day_ago = Time.now - (24 * 60 * 60) - 1
+        File.utime(day_ago, day_ago, marker)
+
+        lookup(users_api)
+
+        assert_equal 2, users_api.calls
+      end
+    end
+
+    def test_a_photo_found_later_clears_the_marker
+      with_temp_config do
+        lookup(FakeUsersApi.new(nil))
+        Teems::Services::AvatarCache.new.fetch(FakeUsersApi.new(JPEG_PHOTO), USER, refresh: true)
+
+        refute File.exist?(marker)
+        assert_match(%r{\Adata:image/jpeg;base64,}, lookup(FakeUsersApi.new(nil)))
+      end
+    end
+
+    def test_an_api_error_leaves_no_marker
+      with_temp_config do
+        users_api = FakeUsersApi.new(nil)
+        users_api.define_singleton_method(:photo) { |*, **| raise Teems::ApiError, 'down' }
+
+        assert_nil lookup(users_api)
+        refute File.exist?(marker)
+      end
+    end
+  end
 end
