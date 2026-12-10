@@ -11,13 +11,18 @@ module Teems
       private
 
       def show_mail_deck(folder, count)
-        count = [count, Formatters::TriageDeck::MAX_ITEMS].min
-        messages = mail_api.messages(folder: mail_folders.resolve_id(folder), count: count, only: only_filters,
-                                     fields: DECK_FIELDS)
+        max = Formatters::TriageDeck::MAX_ITEMS
+        warn("--deck shows at most #{max} messages, not #{count}") if count > max
+        messages = mail_api.messages(folder: mail_folders.resolve_id(folder), count: [count, max].min,
+                                     only: only_filters, fields: DECK_FIELDS)
         id_cache.remember(messages)
         context = deck_context
         items = messages.map { |message| Formatters::OutlookDeckItem.new(message, context).to_deck }
-        print_deck('teems mail unread', items)
+        print_deck(mail_deck_title(folder), items)
+      end
+
+      def mail_deck_title(folder)
+        ['teems', *only_filters, 'mail in', Formatters::TriageDeck.title(folder)].join(' ')
       end
     end
   end

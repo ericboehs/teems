@@ -12,12 +12,23 @@ module Teems
       private
 
       def render_chat_deck(chats, raw_chats)
-        raw = raw_chats.to_h { |data| [data['id'], data] }
         eligible = deck_chats(chats)
+        print_deck(chat_deck_title, chat_deck_items(eligible, raw_chats), total: eligible.size)
+      end
+
+      def chat_deck_items(eligible, raw_chats)
+        raw = raw_chats.to_h { |data| [data['id'], data] }
         items = eligible.first(Formatters::TriageDeck::MAX_ITEMS).map do |chat|
           chat_deck_item(chat, raw[chat.id] || {}).to_deck
         end
-        print_deck('teems unread', items.sort_by { |item| -deck_time(item[:at]) }, total: eligible.size)
+        items.sort_by { |item| -deck_time(item[:at]) }
+      end
+
+      def chat_deck_title
+        filters = { unread: 'unread', favorites: 'favorite', pinned: 'pinned' }.filter_map do |key, word|
+          word if @options[key]
+        end
+        ['teems', *filters, 'chats'].join(' ')
       end
 
       def deck_chats(chats)

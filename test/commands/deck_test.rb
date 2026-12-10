@@ -189,7 +189,7 @@ module DeckCommandTests
 
       assert_equal 0, result[:exit_code]
       assert_equal '', result[:stderr]
-      assert_deck(deck, 'teems unread')
+      assert_deck(deck, 'teems unread chats')
       assert_equal([ONE_ON_ONE_ID, GROUP_ID, MEETING_ID], deck['items'].map { |item| item['chat'] })
       deck['items'].each { |item| assert_item(item, 'teams') }
     end
@@ -278,7 +278,19 @@ module DeckCommandTests
     def test_empty_gives_no_items
       result = run_chats { |api| stub_chats(api, []) }
 
-      assert_equal({ 'type' => 'triage-deck', 'title' => 'teems unread', 'items' => [] }, deck_of(result))
+      assert_equal({ 'type' => 'triage-deck', 'title' => 'teems unread chats', 'items' => [] }, deck_of(result))
+    end
+
+    def test_title_without_filters_does_not_say_unread
+      result = run_chats(%w[--deck]) { |api| stub_chats(api, []) }
+
+      assert_equal 'teems chats', deck_of(result)['title']
+    end
+
+    def test_title_names_every_filter
+      result = run_chats(%w[--pinned --unread --favorites --deck]) { |api| stub_chats(api, []) }
+
+      assert_equal 'teems unread favorite pinned chats', deck_of(result)['title']
     end
 
     def test_read_chats_are_left_out_with_unread
@@ -502,7 +514,7 @@ module DeckCommandTests
 
       assert_equal 0, result[:exit_code]
       assert_equal '', result[:stderr]
-      assert_deck(deck, 'teems mail unread')
+      assert_deck(deck, 'teems unread mail in Inbox')
       assert_equal 2, deck['items'].size
       deck['items'].each { |item| assert_item(item, 'outlook') }
     end
@@ -644,7 +656,29 @@ module DeckCommandTests
     def test_empty_gives_no_items
       result = run_mail_list(%w[list --unread --deck], [])
 
-      assert_equal({ 'type' => 'triage-deck', 'title' => 'teems mail unread', 'items' => [] }, deck_of(result))
+      assert_equal({ 'type' => 'triage-deck', 'title' => 'teems unread mail in Inbox', 'items' => [] },
+                   deck_of(result))
+    end
+
+    def test_title_names_the_flagged_filter_and_folder
+      result = run_mail_list(%w[list Archive --flagged --deck], [])
+
+      assert_equal 'teems flagged mail in Archive', deck_of(result)['title']
+    end
+
+    def test_title_without_filters_does_not_say_unread
+      assert_equal 'teems mail in Inbox', deck_of(run_mail_list(%w[list --deck], []))['title']
+    end
+
+    def test_more_than_twenty_five_requested_warns_of_the_cut
+      result = run_mail_list(%w[list --unread --deck -n 40])
+
+      assert_equal 25, result[:calls].first[:params]['$top']
+      assert_includes result[:stderr], '--deck shows at most 25 messages, not 40'
+    end
+
+    def test_twenty_five_or_fewer_requested_does_not_warn
+      assert_equal '', run_mail_list(%w[list --unread --deck -n 25])[:stderr]
     end
 
     def test_help_documents_deck_and_workspace
