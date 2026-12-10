@@ -108,7 +108,11 @@ teems mail folders                  # Unread and total counts
 teems mail search "from:alice subject:report" --folder Inbox
 teems mail sync Inbox "Sent Items" --since 30
 teems mail list --flagged           # Flagged messages
+teems mail list --unread --deck     # Unread mail as a triage-deck widget spec (JSON)
+teems mail list --unread --deck --workspace Acme
 ```
+
+`--deck` prints one JSON object, a pi-boehsline canvas `triage-deck` widget spec, and nothing else on stdout (warnings go to stderr). There is one item per message, newest first and at most 25: the subject as its title, the sender's name and address, the received time, the preview as its summary, the Outlook on the web link, a `Flagged` badge on flagged mail, and the sender's photo from the avatar cache when there is one. Its Archive, Mark read and Trash buttons carry the same short ID `teems mail read` takes. `--workspace NAME` sets the chip each item shows; a name that is not 1-40 letters, digits, spaces, dots, dashes or underscores is left out. `--deck` never marks anything read.
 
 Triage changes a message's read state or flag, or moves it. Name messages by ID, or select them with `--search` (optionally within `--folder`) or `--folder` with `--unread`/`--flagged`:
 
@@ -159,7 +163,11 @@ Screenshots pasted into a message are listed under it (`🖼️ image (881x179)`
 teems channels       # List joined teams and channels
 teems chats          # List recent chats
 teems chats -n 50    # Show 50 chats
+teems chats --unread --deck                 # Unread chats as a triage-deck widget spec (JSON)
+teems chats --unread --deck --workspace Acme -n 50
 ```
+
+`teems chats --deck` prints the same kind of `triage-deck` spec as `teems mail list --deck`: one item per chat (1:1, group and meeting chats; channels are left out), newest first and at most 25. Each is titled by the chat's topic, or the other person's name for a 1:1, and carries a `1:1`, `Group` or `Meeting` badge, the chat ID and type, the latest sender with their cached photo, and its last five messages (`-n` still limits how many chats are read). Its buttons hand the agent a prompt naming the chat ID. It never marks anything read.
 
 ### Out of Office
 
