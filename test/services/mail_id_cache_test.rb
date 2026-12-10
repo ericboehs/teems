@@ -60,6 +60,29 @@ class MailIdCacheTest < Minitest::Test
     end
   end
 
+  def test_remember_writes_an_owner_only_file_and_leaves_no_temp_file
+    with_temp_config do
+      Teems::Services::MailIdCache.new.remember([mail_message('id-one')])
+      path = Teems::Support::XdgPaths.new.cache_file('mail-ids.json')
+
+      assert_equal 0o600, File.stat(path).mode & 0o777
+      assert_equal ['mail-ids.json'], Dir.children(File.dirname(path)).grep(/mail-ids/)
+    end
+  end
+
+  def test_remember_replaces_the_file_so_a_reader_never_sees_it_half_written
+    with_temp_config do
+      old = JSON.generate('abcd1111' => 'x')
+      write_cache(old)
+      File.open(Teems::Support::XdgPaths.new.cache_file('mail-ids.json')) do |reader|
+        Teems::Services::MailIdCache.new.remember([mail_message('id-one')])
+
+        assert_equal old, reader.read
+      end
+      assert_equal 'id-one', Teems::Services::MailIdCache.new.resolve(mail_message('id-one').short_id)
+    end
+  end
+
   private
 
   def write_cache(contents)

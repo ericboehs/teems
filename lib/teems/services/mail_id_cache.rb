@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'securerandom'
+
 module Teems
   module Services
     # Remembers full Graph message IDs for the short IDs `teems mail list` and `search` print,
@@ -17,8 +19,7 @@ module Teems
         # Listed IDs move to the end, so the ones in use are the last evicted
         listed = messages.to_h { |message| [message.short_id, message.id] }
         ids = load.except(*listed.keys).merge(listed)
-        FileUtils.mkdir_p(File.dirname(@path), mode: 0o700)
-        File.write(@path, JSON.generate(ids.to_a.last(MAX_ENTRIES).to_h))
+        write_atomic(JSON.generate(ids.to_a.last(MAX_ENTRIES).to_h))
       end
 
       # Full ID for a short ID or unique prefix of one (4+ hex digits); full IDs pass through
@@ -37,6 +38,16 @@ module Teems
       end
 
       private
+
+      def write_atomic(json)
+        path = @path
+        FileUtils.mkdir_p(File.dirname(path), mode: 0o700)
+        temp = "#{path}.tmp.#{Process.pid}.#{SecureRandom.hex(4)}"
+        File.open(temp, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |file| file.write(json) }
+        File.rename(temp, path)
+      ensure
+        FileUtils.rm_f(temp) if temp
+      end
 
       def ids_starting_with(prefix) = load.select { |short, _id| short.start_with?(prefix) }.values.uniq
 
