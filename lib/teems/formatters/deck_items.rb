@@ -12,9 +12,18 @@ module Teems
     TeamsDeckItem = Data.define(:chat, :messages, :other_name, :url, :context) do
       def self.aad_id(message) = message.sender_id.to_s[/(\h{8}-\h{4}-\h{4}-\h{4}-\h{12})\z/, 1]&.downcase
 
+      # [AAD id, name] of a chat payload member, or nil without an AAD id
+      def self.member(data)
+        id = (data['userId'] || data['id']).to_s[/(\h{8}-\h{4}-\h{4}-\h{4}-\h{12})\z/, 1]&.downcase
+        id && [id, data['displayName'] || data['friendlyName']]
+      end
+
       def to_deck = TriageDeck.compact(**identity, at: at, **sender, **text, **prompts)
 
-      def title = TriageDeck.title(other_name || chat.display_name)
+      def title
+        names = [other_name, chat.display_name, chat.chat_type_label]
+        names.map { |name| TriageDeck.title(name) }.find { |name| !name.empty? } || 'Teams chat'
+      end
 
       private
 
@@ -51,11 +60,12 @@ module Teems
 
       def prompts
         chat_id = chat.id
-        draft = "Draft a Teams reply via teems in chat #{chat_id} (#{title})."
+        quoted = TriageDeck.quoted(title)
+        draft = "Draft a Teams reply via teems in chat #{chat_id} titled #{quoted}."
         { actions: [{ label: 'Draft reply', prompt: draft },
                     { label: 'Mark read', prompt: "Mark Teams chat #{chat_id} read via teems." }],
           reply: TriageDeck.reply(title, draft,
-                                  "Send this Teams reply via teems in chat #{chat_id} (#{title}): {text}") }
+                                  "Send this Teams reply via teems in chat #{chat_id} titled #{quoted}: {text}") }
       end
     end
 
@@ -94,12 +104,13 @@ module Teems
 
       def prompts
         short_id = message.short_id
-        draft = "Draft a reply via teems mail to message #{short_id} (#{title})."
+        quoted = TriageDeck.quoted(title)
+        draft = "Draft a reply via teems mail to message #{short_id} titled #{quoted}."
         ops = [%w[Archive outlook.archive], ['Mark read', 'outlook.read'], %w[Trash outlook.trash]]
         actions = ops.map { |label, op| { label: label, direct: { op: op, id: short_id } } }
         { actions: actions << { label: 'Draft reply', prompt: draft },
           reply: TriageDeck.reply(title, draft,
-                                  "Send this reply via teems mail to message #{short_id} (#{title}): {text}") }
+                                  "Send this reply via teems mail to message #{short_id} titled #{quoted}: {text}") }
       end
     end
   end

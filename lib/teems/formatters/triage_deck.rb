@@ -27,6 +27,10 @@ module Teems
 
       def from(name) = one_line(name, LIMITS[:from])
 
+      # A sender-controlled title for a prompt: one line, at most max characters inside double
+      # quotes, with no quotes, parens or braces to break out of the quotes or the {text} slot
+      def quoted(text, max = 80) = %("#{one_line(text.to_s.delete('"(){}'), max)}")
+
       def summary(text) = one_line(text, LIMITS[:summary])
 
       def body(lines) = lines.join("\n")[0, LIMITS[:body]]
@@ -41,7 +45,7 @@ module Teems
       end
 
       def reply(title, draft_prompt, send_prompt)
-        { placeholder: one_line("Reply to #{title}", LIMITS[:placeholder]),
+        { placeholder: "Reply to #{quoted(title, LIMITS[:placeholder] - 11)}",
           draftPrompt: draft_prompt, sendPrompt: send_prompt }
       end
 

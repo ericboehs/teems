@@ -12,20 +12,26 @@ module Teems
       private
 
       def render_chat_deck(chats, raw_chats)
-        web_urls = raw_chats.to_h { |data| [data['id'], data['webUrl']] }
-        items = deck_chats(chats).map { |chat| chat_deck_item(chat, web_urls[chat.id]).to_deck }
-        print_deck('teems unread', items.sort_by { |item| -deck_time(item[:at]) })
+        raw = raw_chats.to_h { |data| [data['id'], data] }
+        eligible = deck_chats(chats)
+        items = eligible.first(Formatters::TriageDeck::MAX_ITEMS).map do |chat|
+          chat_deck_item(chat, raw[chat.id] || {}).to_deck
+        end
+        print_deck('teems unread', items.sort_by { |item| -deck_time(item[:at]) }, total: eligible.size)
       end
 
-      def deck_chats(chats) = chats.select { |chat| Formatters::TEAMS_DECK_BADGES.key?(chat.chat_type) }
+      def deck_chats(chats)
+        chats.select { |chat| Formatters::TEAMS_DECK_BADGES.key?(chat.chat_type) }
+             .sort_by { |chat| -chat.last_updated.to_f }
+      end
 
       def deck_time(iso) = iso ? Time.iso8601(iso).to_f : 0.0
 
-      def chat_deck_item(chat, web_url)
+      def chat_deck_item(chat, data)
         chat_id = chat.id
         messages = deck_chat_messages(chat_id)
-        other = deck_other_person(messages) if chat.untitled_one_on_one?
-        url = Formatters::TriageDeck.https(web_url) || "https://teams.microsoft.com/l/chat/#{chat_id}/0"
+        other = deck_other_person(messages, data['members']) if chat.untitled_one_on_one?
+        url = Formatters::TriageDeck.https(data['webUrl']) || "https://teams.microsoft.com/l/chat/#{chat_id}/0"
         Formatters::TeamsDeckItem.new(chat: chat, messages: messages, other_name: other, url: url,
                                       context: deck_context)
       end
@@ -43,9 +49,17 @@ module Teems
         messages.sort_by { |message| -message.created_at.to_f }.first(DECK_MESSAGES)
       end
 
-      def deck_other_person(messages)
+      def deck_other_person(messages, members)
         me = deck_my_id
-        messages.find { |message| Formatters::TeamsDeckItem.aad_id(message) != me }&.sender_name
+        return nil if me.to_s.empty?
+
+        deck_people(messages, members).find { |id, name| id != me && !name.to_s.strip.empty? }&.last
+      end
+
+      # [AAD id, name] of the senders, newest first, then of the chat's members
+      def deck_people(messages, members)
+        messages.map { |message| [Formatters::TeamsDeckItem.aad_id(message), message.sender_name] } +
+          Array(members).filter_map { |member| Formatters::TeamsDeckItem.member(member) }
       end
 
       def deck_my_id

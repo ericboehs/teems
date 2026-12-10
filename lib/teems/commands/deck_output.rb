@@ -7,10 +7,9 @@ module Teems
     module DeckOutput
       private
 
-      def print_deck(title, items)
+      def print_deck(title, items, total: items.size)
         max = Formatters::TriageDeck::MAX_ITEMS
-        count = items.size
-        warn("--deck shows the newest #{max} of #{count} items") if count > max
+        warn("--deck shows the newest #{max} of #{total} items") if total > max
         output.puts(JSON.generate(Formatters::TriageDeck.spec(title, items)))
         0
       end
