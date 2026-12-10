@@ -92,11 +92,13 @@ module Teems
             teems cal delete 3             Delete event #3
             teems channels                 List all channels
             teems chats                    List recent chats
+            teems chats --unread --deck    Unread chats as a triage-deck spec (JSON)
             teems messages <channel-id>    Read messages from a channel
             teems send "Project" "Done!"   Post to a chat (shows it and asks first)
             teems react <chat> <msg> like  React to a message
             teems transcripts sync         Download recent meeting transcripts
             teems mail list --unread       Unread messages in the Inbox
+            teems mail list --unread --deck  Unread mail as a triage-deck spec (JSON)
             teems mail read 3f9a2c1b       Read a message from the list
             teems mail reply 3f9a2c1b Hi   Reply (shows it and asks first)
             teems who                      Show your profile

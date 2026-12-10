@@ -61,6 +61,10 @@ module Teems
         OPTIONS:
           --unread          list, triage --folder: only unread messages
           --flagged         list, triage --folder: only flagged messages
+          --deck            list: print a triage-deck widget spec (JSON, at most 25 items);
+                            never marks anything read, e.g. teems mail list --unread --deck
+          --workspace NAME  list --deck: the chip each item shows (1-40 letters, digits,
+                            spaces, dots, dashes or underscores; otherwise left out)
           --html            read: print the raw HTML body; send/reply/forward: the body is HTML
           --decrypt         read, thread --full: open S/MIME encrypted mail with your PIV card (asks for the PIN)
           --full            thread: print every message as read does

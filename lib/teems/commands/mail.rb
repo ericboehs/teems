@@ -11,6 +11,7 @@ module Teems
       def list_messages
         folder, count = list_args
         return error('Count must be a positive number') unless count&.positive?
+        return show_mail_deck(folder, count) if @options[:deck]
 
         show_messages(mail_api.messages(folder: mail_folders.resolve_id(folder), count: count, only: only_filters))
       end
@@ -116,6 +117,7 @@ module Teems
     # state, flags, and moves), and sending (send, reply, reply-all, forward, drafts; see MailSending)
     class Mail < Base
       include MailReading
+      include MailDeck
       include MailDecrypting
       include MailThread
       include MailSyncing
@@ -137,9 +139,10 @@ module Teems
                 '--attachments' => :attachments, '--no-login' => :no_login, '--dry-run' => :dry_run,
                 '--yes' => :yes, '-y' => :yes, '--decrypt' => :decrypt,
                 '--full' => :full, '--thread' => :thread, '--print' => :print, '--stdin' => :stdin,
-                '--draft' => :draft, **MailRuleOptions::FLAGS }.freeze
+                '--draft' => :draft, '--deck' => :deck, **MailRuleOptions::FLAGS }.freeze
       VALUES = { '--since' => :since, '--dir' => :dir, '--folder' => :folders, '--search' => :search,
-                 '--to' => :to, '--cc' => :cc, '--bcc' => :bcc, '--due' => :due, **MailRuleOptions::VALUES }.freeze
+                 '--to' => :to, '--cc' => :cc, '--bcc' => :bcc, '--due' => :due, '--workspace' => :workspace,
+                 **MailRuleOptions::VALUES }.freeze
       REPEATABLE = [:folders, :to, :cc, :bcc, *MailRuleOptions::REPEATABLE].freeze
 
       def initialize(args, runner:)
