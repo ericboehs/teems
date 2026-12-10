@@ -56,7 +56,11 @@ module Teems
         marker = safe && avatar_path(safe, 'none', size: size)
         return nil if !marker || recent_marker?(marker)
 
-        path = fetch_or_nil_if_too_large(users_api, key, size)
+        path = begin
+          fetch(users_api, key, size: size)
+        rescue ApiError => e
+          raise unless e.too_large?
+        end
         write_atomic(marker, '') unless path
         path
       end
@@ -68,12 +72,6 @@ module Teems
       end
 
       private
-
-      def fetch_or_nil_if_too_large(users_api, key, size)
-        fetch(users_api, key, size: size)
-      rescue ApiError => e
-        raise unless e.too_large?
-      end
 
       # :reek:LongParameterList
       def store(user_id, bytes, content_type, size:)
