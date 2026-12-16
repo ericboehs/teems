@@ -92,6 +92,14 @@ teems cal ics --exclude-attendee me@other.example --name "Work" --no-login
 
 `teems cal ics` prints your calendar as an iCalendar file, for a local server that Calendar.app subscribes to. Every occurrence of a recurring meeting is its own event. Events keep their invitees, responses and description, and Teams meetings carry their join link (`URL`, `CONFERENCE`) so Calendar.app shows a Join button. Cancelled meetings are marked `STATUS:CANCELLED` and free time is `TRANSP:TRANSPARENT`. It reads your default calendar; `--all-calendars` adds the others (holidays, shared calendars), keeping an event that is on two of them once and skipping, with a warning, a shared calendar you cannot read. `--exclude-attendee` leaves out events those addresses organize or have accepted, such as ones already on another calendar you subscribe to. `--no-login` never opens Safari: expired tokens are renewed silently from the cached sign-in session when possible, and otherwise the command fails, which is what you want from launchd or a server.
 
+```bash
+teems cal serve                                # http://127.0.0.1:8842/calendar.ics for this Mac
+teems cal serve --host 0.0.0.0 --allow 192.168.1.20,192.168.1.0/24 \
+  --exclude-attendee me@other.example --ttl 300
+```
+
+`teems cal serve` is that server: it serves the same feed over HTTP until interrupted, for Calendar.app (Subscribe to `http://HOST:PORT/calendar.ics`) on this Mac or another one. It takes the `cal ics` options, and `?days=N&days_back=M` in the URL overrides the window for one subscriber. A generated feed is reused for `--ttl` seconds (default 300), one Graph fetch runs at a time, and `GET /health` answers `ok`. It listens on 127.0.0.1:8842 unless `--host` and `--port` say otherwise; with `--host 0.0.0.0`, pass `--allow` with the IP addresses or CIDR networks that may subscribe. Loopback always may, other clients get a 403 (logged once per address), and an entry that is not an address stops the server rather than opening the feed to everyone. It always runs as `--no-login`, so it never opens Safari; when the cached sign-in can no longer be renewed, requests get a 500 until `teems auth login`. One log line per request goes to stderr, which suits a launchd `StandardErrorPath`.
+
 ### Mail
 
 ```bash

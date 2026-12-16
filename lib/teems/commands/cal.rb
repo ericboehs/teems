@@ -2,7 +2,7 @@
 
 module Teems
   module Commands
-    CAL_HELP = <<~HELP
+    CAL_HELP = <<~HELP.freeze
       teems cal - List calendar events and view details
 
       USAGE:
@@ -16,6 +16,7 @@ module Teems
         teems cal create "Title" [opts]  Create a new event
         teems cal delete <N|hash>        Delete event by # or hash
         teems cal ics [opts]             Print events as an ICS calendar (for feeds)
+        teems cal serve [opts]           Serve that ICS feed over HTTP (for subscribing)
 
       OPTIONS:
         --days N             Show events for the next N days (default: 1)
@@ -43,6 +44,8 @@ module Teems
         --name NAME          Calendar name (default: "Outlook (teems)")
         --no-login           Never open Safari: renew expired tokens silently
                              from the cached sign-in, or fail (servers, launchd)
+
+      #{CalIcsServe::HELP_SECTION}
 
       CREATE OPTIONS:
         --start TIME         Start time: "now" (the default), "YYYY-MM-DD HH:MM",
@@ -189,7 +192,8 @@ module Teems
       SUBCOMMAND_PARSERS = {
         'show' => :parse_show_subcommand, 'today' => :parse_today_subcommand,
         'tomorrow' => :parse_tomorrow_subcommand, 'create' => :parse_create_subcommand,
-        'delete' => :parse_delete_subcommand, 'ics' => :parse_ics_subcommand
+        'delete' => :parse_delete_subcommand, 'ics' => :parse_ics_subcommand,
+        'serve' => :parse_serve_subcommand
       }.freeze
 
       private
@@ -815,7 +819,7 @@ module Teems
         '--name' => ->(opts, args) { opts[:name] = args.shift },
         '--no-login' => ->(opts, _args) { opts[:no_login] = true },
         '--all-calendars' => ->(opts, _args) { opts[:all_calendars] = true }
-      }.freeze
+      }.merge(CalIcsServe::OPTIONS).freeze
     end
 
     # List calendar events and view event details
@@ -827,6 +831,7 @@ module Teems
       include CalCreateActions
       include CalInteractiveMode
       include CalIcsExport
+      include CalIcsServe
 
       def initialize(args, runner:)
         @options = {}
@@ -867,6 +872,7 @@ module Teems
         when 'create' then create_event
         when 'delete' then delete_event
         when 'ics' then export_ics
+        when 'serve' then serve_ics
         when 'accept', 'decline', 'tentative' then rsvp_event
         else list_events
         end

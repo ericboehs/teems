@@ -1,0 +1,76 @@
+# frozen_string_literal: true
+
+require 'test_helper'
+require_relative 'ics_feed_server_helpers'
+
+# Tests IcsFeedServer routes, window overrides, errors, the allow list and HEAD
+class IcsFeedServerTest < Minitest::Test
+  include IcsFeedServerTestHelpers
+
+  def test_health
+    start
+    response = get('/health')
+
+    assert_equal '200', response.code
+    assert_equal "ok\n", response.body
+    assert_equal 'text/plain; charset=utf-8', response['Content-Type']
+  end
+
+  def test_feed_uses_default_window
+    start
+    response = get('/calendar.ics')
+
+    assert_equal '200', response.code
+    assert_equal 'BEGIN:VCALENDAR 60/7', response.body
+    assert_equal 'text/calendar; charset=utf-8', response['Content-Type']
+    assert_equal [[60, 7]], @calls
+  end
+
+  def test_query_overrides_window
+    start
+    get('/calendar.ics?days=3&days_back=0')
+
+    assert_equal [[3, 0]], @calls
+  end
+
+  def test_requests_are_logged
+    start
+    get('/health')
+
+    assert_match(%r{\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d 127\.0\.0\.1 "GET /health" 200\z}, @log.last)
+  end
+
+  def test_head_sends_headers_only
+    start
+    response = http.head('/calendar.ics')
+
+    assert_equal '200', response.code
+    assert_nil response.body
+    assert_equal 'BEGIN:VCALENDAR 60/7'.bytesize.to_s, response['Content-Length']
+  end
+
+  def test_other_verbs_are_refused
+    start
+    response = http.post('/calendar.ics', '')
+
+    assert_equal '405', response.code
+    assert_empty @calls
+  end
+
+  def test_feed_failure_is_an_error_response
+    start(feed: ->(_days, _back) { raise Teems::ApiError, 'HTTP 401: token expired' })
+    response = get('/calendar.ics')
+
+    assert_equal '500', response.code
+    assert_equal "Error generating calendar: HTTP 401: token expired\n", response.body
+  end
+
+  def test_refused_client_gets_403_logged_once
+    start(allow_list: RefuseAll.new)
+    2.times { assert_equal '403', get('/calendar.ics').code }
+
+    assert_equal 1, @log.size
+    assert_includes @log.first, '127.0.0.1 refused: not in --allow'
+    assert_empty @calls
+  end
+end
