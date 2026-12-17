@@ -23,13 +23,13 @@ module IcsFeedServerTestHelpers
   end
 
   def start(feed: ->(days, back) { (@calls << [days, back]) && "BEGIN:VCALENDAR #{days}/#{back}" },
-            allow_list: Teems::Services::IcsFeedAllowList.parse(nil), token: nil)
-    @server = Teems::Services::IcsFeedServer.new(settings(token), feed: feed, allow_list: allow_list).start
+            allow_list: Teems::Services::IcsFeedAllowList.parse(nil), token: nil, host: '127.0.0.1')
+    @server = Teems::Services::IcsFeedServer.new(settings(token, host), feed: feed, allow_list: allow_list).start
     @thread = Thread.new { @server.serve }
   end
 
-  def settings(token = nil)
-    Teems::Services::IcsFeedServer::Settings.new(host: '127.0.0.1', port: 0, days: 60, days_back: 7,
+  def settings(token = nil, host = '127.0.0.1')
+    Teems::Services::IcsFeedServer::Settings.new(host: host, port: 0, days: 60, days_back: 7,
                                                  log: ->(line) { @log << line }, token: token)
   end
 

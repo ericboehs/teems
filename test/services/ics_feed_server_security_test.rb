@@ -70,6 +70,31 @@ class IcsFeedServerSecurityTest < Minitest::Test
     assert_includes response, '403 Forbidden'
   end
 
+  # 0.0.0.0/:: has no Host header value of its own to compare against; without the wildcard
+  # check, --allow would be the only gate, so a web page could still rebind a hostname to
+  # 127.0.0.1 and read the feed over this server's loopback interface
+  def test_wildcard_host_refuses_a_dns_name_host_header
+    start(host: '0.0.0.0')
+    response = raw_request('GET /calendar.ics HTTP/1.1', 'Host' => 'evil.example:1234')
+
+    assert_includes response, '403 Forbidden'
+    assert_empty @calls
+  end
+
+  def test_wildcard_host_accepts_an_ip_literal_host_header
+    start(host: '0.0.0.0')
+    response = raw_request('GET /calendar.ics HTTP/1.1', 'Host' => "127.0.0.1:#{@server.port}")
+
+    assert_includes response, '200 OK'
+  end
+
+  def test_wildcard_host_accepts_localhost_host_header
+    start(host: '0.0.0.0')
+    response = raw_request('GET /health HTTP/1.1', 'Host' => "localhost:#{@server.port}")
+
+    assert_includes response, '200 OK'
+  end
+
   def test_token_restricts_the_feed_path
     start(token: 'secret123')
 
