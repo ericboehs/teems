@@ -14,7 +14,8 @@ class CalIcsServeValidationTest < Minitest::Test
     run_serve(%w[--token secret123])
 
     assert_equal 'secret123', @server.settings.token
-    assert_includes @stderr, 'listening on http://127.0.0.1:8842/calendar-secret123.ics'
+    assert_includes @stderr, 'listening on http://127.0.0.1:8842/calendar-***.ics'
+    refute_includes @stderr, 'secret123'
   end
 
   def test_token_with_no_value_generates_one

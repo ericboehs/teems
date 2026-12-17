@@ -8,7 +8,13 @@ module Teems
     module IcsFeedTokenSource
       ENV_VAR = 'TEEMS_ICS_TOKEN'
 
-      def self.from_file(path) = File.read(path.to_s).strip
+      # The first line, trimmed; an empty one is an error, not the guessable /calendar-.ics
+      def self.from_file(path)
+        token = File.foreach(path.to_s).first.to_s.strip
+        raise ArgumentError, "#{path} is empty" if token.empty?
+
+        token
+      end
 
       def self.from_env
         value = ENV.fetch(ENV_VAR, '').strip

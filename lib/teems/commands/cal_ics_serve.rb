@@ -16,7 +16,7 @@ module Teems
         '--port' => ->(opts, args) { CalIcsServeOptions.set_bounded_integer(opts, :port, args.shift) },
         '--ttl' => ->(opts, args) { CalIcsServeOptions.set_bounded_integer(opts, :ttl, args.shift) },
         '--allow' => ->(opts, args) { opts[:allow] = args.shift },
-        '--token' => ->(opts, args) { opts[:token] = CalIcsServeOptions.token_argument(args) },
+        '--token' => ->(opts, args) { opts[:token], opts[:token_generated] = CalIcsServeOptions.token_argument(args) },
         '--token-file' => ->(opts, args) { CalIcsServeOptions.set_token_from_file(opts, args.shift) }
       }.freeze
 
@@ -108,9 +108,16 @@ module Teems
       end
 
       def announce(server, allow_list)
-        output.plain_error("teems cal serve listening on #{server.url} (ttl=#{serve_option(:ttl)}s, " \
+        output.plain_error("teems cal serve listening on #{announced_url(server.url)} (ttl=#{serve_option(:ttl)}s, " \
                            "days=#{ics_option(:days)}, days_back=#{ics_option(:days_back)}, " \
                            "allow=#{allow_list})")
+      end
+
+      # Only a generated token is printed in full (there's no other way to learn it)
+      def announced_url(url)
+        return url if @options[:token_generated]
+
+        url.sub(%r{/calendar-[^/?]+\.ics}, '/calendar-***.ics')
       end
 
       def stop_on_signals(server)

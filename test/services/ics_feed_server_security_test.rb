@@ -117,6 +117,14 @@ class IcsFeedServerSecurityTest < Minitest::Test
     assert_includes @log.last, '/calendar-***.ics?days=3'
   end
 
+  def test_the_token_is_redacted_from_an_absolute_form_target
+    start(token: 'secret123')
+    raw_request("GET http://127.0.0.1:#{@server.port}/calendar-secret123.ics HTTP/1.1",
+                'Host' => "127.0.0.1:#{@server.port}")
+
+    refute_includes @log.last, 'secret123'
+  end
+
   def test_control_characters_are_stripped_from_the_logged_target
     start
     target = "/calendar.ics?x=1\e[31minjected"

@@ -25,13 +25,13 @@ module Teems
       # alone still works
       def self.token_argument(args)
         peek = args.first
-        peek && !peek.start_with?('-') ? args.shift : SecureRandom.hex(16)
+        peek && !peek.start_with?('-') ? [args.shift, false] : [SecureRandom.hex(16), true]
       end
 
       # A missing/unreadable file is an option error, not a silent no-token
       def self.set_token_from_file(opts, path)
         opts[:token] = Services::IcsFeedTokenSource.from_file(path)
-      rescue SystemCallError => e
+      rescue SystemCallError, ArgumentError => e
         (opts[:option_errors] ||= []) << "--token-file: #{e}"
       end
     end

@@ -67,7 +67,14 @@ module Teems
         client = @listener.accept
         return client.close unless @slots.reserve
 
+        spawn_handler(client)
+      end
+
+      def spawn_handler(client)
         Thread.new(client) { |socket| handle(socket) }
+      rescue ThreadError
+        @slots.release
+        client.close
       end
 
       # The allow list is checked before anything is read off the socket, so a refused
@@ -127,7 +134,7 @@ module Teems
       # Redacts a --token path so the secret never reaches the log (stderr, or a launchd
       # StandardErrorPath file), even though it must stay in the URL the client requests
       def sanitized_target(request)
-        Support::ControlChars.strip(request.target).sub(%r{\A/calendar-[^/?]+\.ics}, '/calendar-***.ics')
+        Support::ControlChars.strip(request.target).gsub(%r{/calendar-[^/?]+\.ics}, '/calendar-***.ics')
       end
 
       def log(line) = @settings.log.call("#{Time.now.strftime('%F %T')} #{line}")
