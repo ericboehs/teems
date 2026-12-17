@@ -67,7 +67,15 @@ class IcsFeedServerConnectionTest < Minitest::Test
 
     def wait_readable(_timeout) = self
     def recv(_length, _flags) = 'G'
-    def gets(*_args) = (@lines ||= ["GET /health HTTP/1.1\r\n", "\r\n"]).shift
+
+    def read_nonblock(_length, *_args)
+      return "GET /health HTTP/1.1\r\n\r\n" unless @sent
+
+      raise EOFError
+    ensure
+      @sent = true
+    end
+
     def remote_address = Addrinfo.tcp('127.0.0.1', 50_000)
     def write(_data) = raise(Errno::EPIPE)
 

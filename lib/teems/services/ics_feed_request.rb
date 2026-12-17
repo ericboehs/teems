@@ -16,21 +16,27 @@ module Teems
 
       attr_reader :verb, :target, :host
 
-      # nil when the client sends nothing usable within READ_TIMEOUT seconds total
-      def self.read(socket)
-        deadline = monotonic + READ_TIMEOUT
-        verb, target = next_line(socket, deadline).to_s.split
+      # nil when the client sends nothing usable within timeout seconds total. Reads with
+      # read_nonblock/wait_readable into a buffer and splits lines itself (see LineReader):
+      # plain `gets` only waits for the first byte, then blocks solid until a newline, EOF or
+      # MAX_LINE_BYTES, however long that takes, which bypasses this deadline entirely for a
+      # client that trickles bytes with no newline (and refuse's drain reuses this same read,
+      # so that path was exposed too)
+      def self.read(socket, timeout: READ_TIMEOUT)
+        reader = LineReader.new(socket)
+        deadline = monotonic + timeout
+        verb, target = reader.next_line(deadline, MAX_LINE_BYTES).to_s.split
         return unless target
 
-        host = read_headers(socket, deadline)
+        host = read_headers(reader, deadline)
         new(verb, target, host)
       end
 
       # Returns the Host header's value, or nil if the client sent none
-      def self.read_headers(socket, deadline)
+      def self.read_headers(reader, deadline)
         host = nil
         MAX_HEADER_LINES.times do
-          line = next_line(socket, deadline).to_s.strip
+          line = reader.next_line(deadline, MAX_LINE_BYTES).to_s.strip
           break if line.empty?
 
           host ||= header_value(line, 'host')
@@ -43,16 +49,65 @@ module Teems
         value.strip if value && key.strip.casecmp(name).zero?
       end
 
-      # nil once the deadline has passed, so one slow client cannot hold a thread forever
-      def self.next_line(socket, deadline)
-        remaining = deadline - monotonic
-        return nil if remaining <= 0
-
-        socket.wait_readable(remaining) && socket.gets("\n", MAX_LINE_BYTES)
-      end
-
       def self.monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      private_class_method :read_headers, :header_value, :next_line, :monotonic
+      private_class_method :read_headers, :header_value, :monotonic
+
+      # Buffers bytes off a socket with read_nonblock, handing back one line at a time, so an
+      # overall deadline can be enforced across the whole read instead of gets' per-call wait.
+      # A line longer than max_bytes with no newline in sight is cut at max_bytes, same as
+      # IO#gets(sep, limit), instead of waiting indefinitely for one that may never arrive.
+      class LineReader
+        CHUNK_BYTES = 4096
+
+        def initialize(socket)
+          @socket = socket
+          @buffer = +''.b
+          @eof = false
+        end
+
+        # nil once the deadline has passed with nothing left to give
+        def next_line(deadline, max_bytes)
+          loop do
+            line = extract_line(max_bytes)
+            return line if line
+            return take(max_bytes) if @eof
+            return nil unless fill(deadline)
+          end
+        end
+
+        private
+
+        def extract_line(max_bytes)
+          index = @buffer.index("\n")
+          return @buffer.slice!(0..index) if index && index < max_bytes
+          return take(max_bytes) if @buffer.bytesize >= max_bytes
+
+          nil
+        end
+
+        def take(max_bytes)
+          return nil if @buffer.empty?
+
+          @buffer.slice!(0, max_bytes)
+        end
+
+        # false once the deadline has passed or the client disconnects with nothing queued
+        def fill(deadline)
+          remaining = deadline - monotonic
+          return false if remaining <= 0
+          return false unless @socket.wait_readable(remaining)
+
+          @buffer << @socket.read_nonblock(CHUNK_BYTES)
+          true
+        rescue IO::WaitReadable
+          true
+        rescue EOFError
+          @eof = true
+          true
+        end
+
+        def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
 
       def initialize(verb, target, host)
         @verb = verb

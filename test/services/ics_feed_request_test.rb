@@ -3,7 +3,8 @@
 require 'test_helper'
 require 'socket'
 
-# Tests IcsFeedRequest reading a request off a socket and parsing its query
+# Tests IcsFeedRequest reading a request off a socket and parsing its query. See
+# ics_feed_request_deadline_test.rb for the overall read deadline over real, slow sockets.
 class IcsFeedRequestTest < Minitest::Test
   # Written from a thread: a payload bigger than the socket buffer (the long-line test)
   # would otherwise deadlock writing before anything reads it back out
@@ -48,32 +49,6 @@ class IcsFeedRequestTest < Minitest::Test
 
     assert_operator req.target.bytesize, :<=, Teems::Services::IcsFeedRequest::MAX_LINE_BYTES
     refute_equal long_target, req.target
-  end
-
-  # A socket that is always readable and always has another header line to give, so the
-  # only thing that can end the read is the overall deadline, not running out of lines
-  def chatty_header_socket
-    socket = Object.new
-    def socket.wait_readable(_timeout) = true # rubocop:disable Naming/PredicateMethod -- duck-types IO
-    calls = [0]
-    socket.define_singleton_method(:gets) do |*_args|
-      calls[0] += 1
-      calls[0] == 1 ? "GET /x HTTP/1.1\r\n" : "X-Pad: pad\r\n"
-    end
-    [socket, calls]
-  end
-
-  # A real client cannot hold this open for MAX_HEADER_LINES * READ_TIMEOUT: the budget is
-  # for the whole request, so a clock that advances on every check ends the read early
-  def test_overall_deadline_is_not_reset_per_header_line
-    socket, calls = chatty_header_socket
-    clock = [0.0]
-
-    Process.stub(:clock_gettime, ->(*_args) { clock[0] += 3 }) do
-      Teems::Services::IcsFeedRequest.read(socket)
-    end
-
-    assert_operator calls[0], :<, 10
   end
 
   def test_head
