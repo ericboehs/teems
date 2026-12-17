@@ -25,9 +25,11 @@ module Teems
       TLS_HANDSHAKE = "\x16".b
       # A client that hangs up mid-response leaves nothing to fix or report
       HANGUPS = [IOError, Errno::EPIPE, Errno::ECONNRESET, Errno::ECONNABORTED, Errno::ENOTCONN].freeze
-      # Connections beyond this are closed immediately, unhandled: a client that holds a
-      # slot open cannot grow the thread count without bound
-      MAX_CONCURRENT = 50
+      # tls_peek: how long to wait for a TLS ClientHello's first byte, its own bound separate
+      # from a request's READ_TIMEOUT so a silent allowed client cannot hold a slot for both
+      # in a row. refuse_drain: how long to drain a refused client's request after already
+      # sending it the 403, just enough that closing doesn't look like a reset.
+      TIMEOUTS = { tls_peek: 2, refuse_drain: 1 }.freeze
 
       # Bundles this server's two collaborators obtained at construction and used
       # independently thereafter, so they cost one instance variable rather than two
@@ -37,7 +39,7 @@ module Teems
         @settings = settings
         @collaborators = Collaborators.new(allow_list, IcsFeedResponder.new(settings, feed: feed))
         @listener = nil
-        @slots = ConnectionSlots.new(MAX_CONCURRENT)
+        @slots = ConnectionSlots.new
       end
 
       def start
@@ -85,20 +87,35 @@ module Teems
       end
 
       def tls_hello?(socket)
-        socket.wait_readable(IcsFeedRequest::READ_TIMEOUT) && socket.recv(1, Socket::MSG_PEEK) == TLS_HANDSHAKE
+        socket.wait_readable(TIMEOUTS.fetch(:tls_peek)) && socket.recv(1, Socket::MSG_PEEK) == TLS_HANDSHAKE
       end
 
-      # Draining the request (bounded the same as any other: READ_TIMEOUT, MAX_HEADER_LINES,
-      # MAX_LINE_BYTES) before writing lets the client read our response instead of a reset:
-      # closing a socket with its request still unread can send a TCP RST instead of our 403
+      # Writes the 403 and half-closes for writing immediately, instead of reading (and fully
+      # parsing) the request first: a refused client's slot is freed as soon as a short,
+      # bounded drain finishes, not held for a full request's read deadline (or, before the
+      # read itself was bounded, indefinitely). shutdown(:WR) still lets the client read the
+      # response; draining what it sent afterward (briefly) avoids a reset in its place.
       def refuse(socket, address)
-        request = IcsFeedRequest.read(socket)
         if @collaborators.allow_list.first_refusal?(address)
           log("#{address} refused: not in --allow (403; later requests from it are not logged)")
         end
-        writer = ResponseWriter.new(socket)
-        request&.head? ? writer.headers_only(FORBIDDEN) : writer.full(FORBIDDEN)
+        ResponseWriter.new(socket).full(FORBIDDEN)
+        socket.shutdown(Socket::SHUT_WR)
+        drain(socket)
       end
+
+      def drain(socket)
+        deadline = monotonic + TIMEOUTS.fetch(:refuse_drain)
+        loop do
+          remaining = deadline - monotonic
+          break unless remaining.positive? && socket.wait_readable(remaining)
+
+          data = socket.read_nonblock(4096, exception: false) # drain chunk size, not a parse buffer
+          break unless data.is_a?(String)
+        end
+      end
+
+      def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       def respond(socket, address, request)
         response = @collaborators.responder.call(request, port: port, log: method(:log))
@@ -107,7 +124,11 @@ module Teems
         log("#{address} \"#{request.verb} #{sanitized_target(request)}\" #{response.first}")
       end
 
-      def sanitized_target(request) = Support::ControlChars.strip(request.target)
+      # Redacts a --token path so the secret never reaches the log (stderr, or a launchd
+      # StandardErrorPath file), even though it must stay in the URL the client requests
+      def sanitized_target(request)
+        Support::ControlChars.strip(request.target).sub(%r{\A/calendar-[^/?]+\.ics}, '/calendar-***.ics')
+      end
 
       def log(line) = @settings.log.call("#{Time.now.strftime('%F %T')} #{line}")
 
@@ -137,9 +158,13 @@ module Teems
       end
 
       # A simple counting semaphore: reserves a slot before a connection is handled, capping
-      # this server's own thread count independent of any OS limit
+      # this server's own thread count independent of any OS limit. Connections beyond MAX
+      # are closed immediately, unhandled: a client that holds a slot open cannot grow the
+      # thread count without bound.
       class ConnectionSlots
-        def initialize(max)
+        MAX = 50
+
+        def initialize(max = MAX)
           @max = max
           @count = 0
           @lock = Mutex.new

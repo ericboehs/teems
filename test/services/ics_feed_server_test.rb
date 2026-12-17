@@ -82,4 +82,21 @@ class IcsFeedServerTest < Minitest::Test
     assert_includes @log.first, '127.0.0.1 refused: not in --allow'
     assert_empty @calls
   end
+
+  # A refused client that never sends anything would hold its slot for a full request's read
+  # deadline (or, before the read itself was bounded, forever) if the server read its request
+  # before responding; responding first and bounding the drain frees the slot quickly instead
+  def test_refused_client_connection_is_freed_quickly_even_if_it_never_sends_anything
+    start(allow_list: RefuseAll.new)
+    socket = TCPSocket.new('127.0.0.1', @server.port)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    response = socket.read
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_includes response, '403 Forbidden'
+    assert_operator elapsed, :<, 3
+  ensure
+    socket&.close
+  end
 end

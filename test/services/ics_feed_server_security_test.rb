@@ -109,6 +109,14 @@ class IcsFeedServerSecurityTest < Minitest::Test
     assert_equal '403', get('/calendar-wrong.ics').code
   end
 
+  def test_the_token_is_redacted_from_the_logged_target
+    start(token: 'secret123')
+    get('/calendar-secret123.ics?days=3')
+
+    refute_includes @log.last, 'secret123'
+    assert_includes @log.last, '/calendar-***.ics?days=3'
+  end
+
   def test_control_characters_are_stripped_from_the_logged_target
     start
     target = "/calendar.ics?x=1\e[31minjected"
