@@ -1,0 +1,19 @@
+# frozen_string_literal: true
+
+module Teems
+  module Services
+    # Where `cal serve`'s --token can come from besides a literal --token VALUE argument
+    # (visible to anyone who can run `ps` or read a launchd plist): a file, or this
+    # environment variable, used only when neither --token nor --token-file is given.
+    module IcsFeedTokenSource
+      ENV_VAR = 'TEEMS_ICS_TOKEN'
+
+      def self.from_file(path) = File.read(path.to_s).strip
+
+      def self.from_env
+        value = ENV.fetch(ENV_VAR, '').strip
+        value.empty? ? nil : value
+      end
+    end
+  end
+end

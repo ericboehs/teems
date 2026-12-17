@@ -15,6 +15,7 @@ require 'json'
 require 'fileutils'
 
 ENV.delete('TEEMS_NO_INTERACTIVE')
+ENV.delete('TEEMS_ICS_TOKEN')
 
 require_relative 'subprocess_guard'
 

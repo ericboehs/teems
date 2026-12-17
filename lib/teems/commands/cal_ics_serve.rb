@@ -1,44 +1,23 @@
 # frozen_string_literal: true
 
-require 'securerandom'
-
 module Teems
   module Commands
     # `teems cal serve`: the `cal ics` feed over HTTP, for Calendar.app or another machine to
     # subscribe to. Runs until interrupted, typically under launchd. It never opens Safari:
     # expired tokens are renewed silently from the cached sign-in, or the request gets a 500
-    # until someone runs `teems auth login`.
+    # until someone runs `teems auth login`. See CalIcsServeOptions for its CLI option parsing.
     module CalIcsServe
       SERVE_DEFAULTS = { host: '127.0.0.1', port: 8842, ttl: 300 }.freeze
       LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'].freeze
-      # Valid ranges for --port and --ttl, keyed the same as @options: a bad value (not an
-      # integer or out of range) stops the server instead of silently falling back to 0 (a
-      # bad --port binds a random port; a bad --ttl turns off caching)
-      RANGES = { port: (1..65_535), ttl: (0..86_400) }.freeze
-
-      def self.set_bounded_integer(opts, key, raw)
-        value = Integer(raw, 10, exception: false)
-        range = RANGES.fetch(key)
-        return opts[key] = value if value && range.cover?(value)
-
-        (opts[:option_errors] ||= []) << "--#{key} must be an integer in #{range.first}..#{range.last}, " \
-                                         "got #{raw.inspect}"
-      end
-
-      # With no value (or another option follows), a random token is generated so --token
-      # alone still works
-      def self.token_argument(args)
-        peek = args.first
-        peek && !peek.start_with?('-') ? args.shift : SecureRandom.hex(16)
-      end
 
       # Merged into the cal command's options
       OPTIONS = {
         '--host' => ->(opts, args) { opts[:host] = args.shift },
-        '--port' => ->(opts, args) { set_bounded_integer(opts, :port, args.shift) },
-        '--ttl' => ->(opts, args) { set_bounded_integer(opts, :ttl, args.shift) },
+        '--port' => ->(opts, args) { CalIcsServeOptions.set_bounded_integer(opts, :port, args.shift) },
+        '--ttl' => ->(opts, args) { CalIcsServeOptions.set_bounded_integer(opts, :ttl, args.shift) },
         '--allow' => ->(opts, args) { opts[:allow] = args.shift },
-        '--token' => ->(opts, args) { opts[:token] = token_argument(args) }
+        '--token' => ->(opts, args) { opts[:token] = CalIcsServeOptions.token_argument(args) },
+        '--token-file' => ->(opts, args) { CalIcsServeOptions.set_token_from_file(opts, args.shift) }
       }.freeze
 
       # Part of `teems cal --help`, between the ICS and CREATE options
@@ -54,7 +33,12 @@ module Teems
                                (pass "any" to explicitly allow the world)
           --token [TOKEN]      Serve at /calendar-TOKEN.ics instead of /calendar.ics,
                                a second check beyond the Host header and --allow.
-                               With no TOKEN, one is generated and printed at startup
+                               With no TOKEN, one is generated and printed at startup.
+                               Shows up in `ps` and a launchd plist; prefer --token-file
+                               or TEEMS_ICS_TOKEN under launchd
+          --token-file PATH    Read the token from PATH instead (its first line, trimmed)
+
+          TEEMS_ICS_TOKEN env  Token source when neither --token nor --token-file is given
 
           Subscribe to the printed URL; GET /health answers "ok" without a token.
           ?days=N&days_back=M in the URL overrides the window. Requests whose Host
@@ -109,8 +93,13 @@ module Teems
         Services::IcsFeedServer::Settings.new(
           host: serve_option(:host), port: serve_option(:port),
           days: ics_option(:days), days_back: ics_option(:days_back),
-          log: ->(line) { output.plain_error(line) }, token: @options[:token]
+          log: ->(line) { output.plain_error(line) }, token: resolved_token
         )
+      end
+
+      # --token / --token-file take priority; otherwise TEEMS_ICS_TOKEN (see IcsFeedTokenSource)
+      def resolved_token
+        @options[:token] || Services::IcsFeedTokenSource.from_env
       end
 
       def cached_feed

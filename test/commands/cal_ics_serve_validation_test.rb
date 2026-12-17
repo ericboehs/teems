@@ -32,6 +32,44 @@ class CalIcsServeValidationTest < Minitest::Test
     assert_equal 5, @server.settings.days
   end
 
+  def test_token_file_option_reads_the_token_from_a_file
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'token')
+      File.write(path, "secret-from-file\n")
+      run_serve(['--token-file', path])
+
+      assert_equal 'secret-from-file', @server.settings.token
+    end
+  end
+
+  def test_token_file_missing_is_an_option_error_not_a_silent_no_token
+    run_serve(['--token-file', '/nonexistent/path/does-not-exist'])
+
+    assert_equal 1, @code
+    assert_nil @server
+    assert_includes @stderr, '--token-file:'
+  end
+
+  def test_token_env_var_is_used_when_no_token_option_is_given
+    with_teems_ics_token('from-env') { run_serve([]) }
+
+    assert_equal 'from-env', @server.settings.token
+  end
+
+  def test_token_option_overrides_the_env_var_so_ps_is_not_the_only_way_to_tell
+    with_teems_ics_token('from-env') { run_serve(%w[--token explicit]) }
+
+    assert_equal 'explicit', @server.settings.token
+  end
+
+  def with_teems_ics_token(value)
+    saved = ENV.fetch('TEEMS_ICS_TOKEN', nil)
+    ENV['TEEMS_ICS_TOKEN'] = value
+    yield
+  ensure
+    saved ? ENV['TEEMS_ICS_TOKEN'] = saved : ENV.delete('TEEMS_ICS_TOKEN')
+  end
+
   def test_bad_allow_entry_fails_closed
     run_serve(%w[--allow 192.0.2.300])
 
