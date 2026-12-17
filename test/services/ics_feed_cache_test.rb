@@ -44,4 +44,27 @@ class IcsFeedCacheTest < Minitest::Test
     assert_equal 'body 1', cache.fetch(:k) { "body #{@calls += 1}" }
     assert_equal 'body 1', cache.fetch(:k) { "body #{@calls += 1}" }
   end
+
+  def test_expired_entries_are_evicted_not_just_ignored
+    generate(:week)
+    @now += 300
+    generate(:month)
+
+    assert_equal 1, @cache.instance_variable_get(:@entries).size
+  end
+
+  def test_key_count_is_capped
+    (Teems::Services::IcsFeedCache::MAX_KEYS + 5).times { |i| generate(i) }
+
+    assert_operator @cache.instance_variable_get(:@entries).size, :<=, Teems::Services::IcsFeedCache::MAX_KEYS
+  end
+
+  def test_oldest_entry_is_evicted_to_make_room
+    Teems::Services::IcsFeedCache::MAX_KEYS.times { |i| generate(i) }
+    @now += 1
+    generate(:newcomer)
+
+    refute_includes @cache.instance_variable_get(:@entries).keys, 0
+    assert_includes @cache.instance_variable_get(:@entries).keys, :newcomer
+  end
 end
