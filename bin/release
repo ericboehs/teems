@@ -1,0 +1,320 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Releases teems in one command:
+#
+#   bin/release VERSION "Headline" [--dry-run] [--skip-checks]
+#
+# 1. Preflight: on main, clean tree, in sync with origin, VERSION newer than the current one,
+#    and something under "## [Unreleased]" in CHANGELOG.md.
+# 2. Checks: rake test, rubocop, reek (--skip-checks skips them).
+# 3. Bump: lib/teems/version.rb, Gemfile.lock, and CHANGELOG.md's Unreleased section becomes
+#    "## [VERSION] - today"; commits "Bump version to VERSION" and makes the signed tag
+#    "vVERSION - Headline".
+# 4. Push: main and the tag.
+# 5. GitHub Release for the tag, its notes the CHANGELOG section.
+# 6. RubyGems: builds the gem from the tag in a clean worktree and pushes it with a one-time
+#    code from 1Password (op item get "$TEEMS_RUBYGEMS_OP_ITEM" --otp, default "Rubygems");
+#    without op, gem push asks for the code itself.
+#
+# Every step is skipped when it is already done, so after a failure (a wrong code, a network
+# blip) running the same command again carries on from where it stopped. --dry-run prints
+# what would change and changes nothing.
+
+require 'date'
+require 'open3'
+require 'tmpdir'
+
+module TeemsRelease
+  ROOT = File.expand_path('..', __dir__)
+  GEM = 'teems'
+  VERSION_FILE = 'lib/teems/version.rb'
+  CHANGELOG = 'CHANGELOG.md'
+  LOCKFILE = 'Gemfile.lock'
+  OP_ITEM = ENV.fetch('TEEMS_RUBYGEMS_OP_ITEM', 'Rubygems')
+
+  # Something is wrong before or during a release; the message says what to do
+  class Error < StandardError; end
+
+  # CHANGELOG.md edits: cutting the Unreleased section into a dated release, and reading a
+  # release's notes back out
+  module Changelog
+    UNRELEASED = "## [Unreleased]\n"
+    HEADING = /^## \[/
+
+    module_function
+
+    # The changelog with Unreleased's entries moved under "## [version] - date"
+    def cut(text, version, date)
+      start = text.index(UNRELEASED) or raise Error, "#{CHANGELOG} has no \"## [Unreleased]\" heading"
+      body_start = start + UNRELEASED.length
+      body_end = next_heading(text, body_start)
+      entries = text[body_start...body_end].strip
+      raise Error, "Nothing under \"## [Unreleased]\" in #{CHANGELOG}" if entries.empty?
+
+      "#{text[0...start]}#{UNRELEASED}\n## [#{version}] - #{date}\n\n#{entries}\n\n#{text[body_end..]}"
+    end
+
+    # The entries of one release, without its heading
+    def notes(text, version)
+      heading = text.match(/^## \[#{Regexp.escape(version)}\][^\n]*\n/) or
+        raise Error, "#{CHANGELOG} has no section for #{version}"
+      body_start = heading.end(0)
+      text[body_start...next_heading(text, body_start)].strip
+    end
+
+    def next_heading(text, from) = text.index(HEADING, from) || text.length
+  end
+
+  # Runs commands. Mutating ones are only printed under --dry-run; queries always run.
+  class Shell
+    def initialize(dry_run:, out: $stdout)
+      @dry_run = dry_run
+      @out = out
+    end
+
+    def dry_run? = @dry_run
+
+    # A command that changes something; secret arguments are shown as [redacted]
+    def run(*cmd, secret: nil, chdir: ROOT)
+      say("$ #{display(cmd, secret)}")
+      return if @dry_run
+
+      system(*cmd, chdir: chdir) or raise Error, "Failed: #{display(cmd, secret)}"
+    end
+
+    # A query: its stdout, or nil when it fails
+    def capture(*cmd, chdir: ROOT)
+      stdout, status = Open3.capture2(*cmd, chdir: chdir, err: File::NULL)
+      status.success? ? stdout.strip : nil
+    end
+
+    def write(path, content)
+      say("write #{path}")
+      File.write(File.join(ROOT, path), content) unless @dry_run
+    end
+
+    def say(line) = @out.puts(line)
+
+    private
+
+    def display(cmd, secret) = cmd.map { |arg| secret && arg == secret ? '[redacted]' : quote(arg) }.join(' ')
+
+    def quote(arg) = arg.match?(%r{\A[\w@%+=:,./-]+\z}) ? arg : "'#{arg.gsub("'") { "'\\''" }}'"
+  end
+
+  # Reads the repo's state: current version, files, tags, and what is already published
+  class Repo
+    def initialize(shell) = @shell = shell
+
+    def read(path) = File.read(File.join(ROOT, path))
+
+    def current_version = read(VERSION_FILE)[/VERSION = '([^']+)'/, 1]
+
+    # Refreshes origin/main and tags; read-only for the working tree, so it runs under --dry-run
+    def fetch = @shell.capture('git', 'fetch', '--quiet', '--tags', 'origin')
+
+    def branch = @shell.capture('git', 'rev-parse', '--abbrev-ref', 'HEAD')
+
+    def clean? = @shell.capture('git', 'status', '--porcelain') == ''
+
+    def head = @shell.capture('git', 'rev-parse', 'HEAD')
+
+    def origin_main = @shell.capture('git', 'rev-parse', 'origin/main')
+
+    def tag_commit(tag) = @shell.capture('git', 'rev-parse', '--verify', '--quiet', "#{tag}^{commit}")
+
+    def tag_subject(tag) = @shell.capture('git', 'tag', '-l', '--format=%(contents:subject)', tag)
+
+    def tag_pushed?(tag) = !@shell.capture('git', 'ls-remote', '--tags', 'origin', "refs/tags/#{tag}").to_s.empty?
+
+    def github_release?(tag) = !@shell.capture('gh', 'release', 'view', tag, '--json', 'tagName').nil?
+
+    def gem_published?(version)
+      listing = @shell.capture('gem', 'list', '--remote', '--exact', '--all', GEM).to_s
+      listing[/\(([^)]*)\)/, 1].to_s.split(', ').include?(version)
+    end
+  end
+
+  # One release, start to finish; each step returns early when it is already done
+  class Release
+    def initialize(version, headline, shell:, repo: Repo.new(shell), skip_checks: false)
+      @version = version
+      @tag = "v#{version}"
+      @headline = headline
+      @shell = shell
+      @repo = repo
+      @skip_checks = skip_checks
+      @resuming = false
+    end
+
+    def call
+      preflight
+      checks
+      bump
+      push
+      github_release
+      gem_push
+      @shell.say("Released #{GEM} #{@version}#{' (dry run: nothing changed)' if @shell.dry_run?}")
+    end
+
+    private
+
+    # Decided once, in #preflight: the tag already existed when this run started
+    def resuming? = @resuming
+
+    def preflight
+      raise Error, "Release from main, not #{@repo.branch}" unless @repo.branch == 'main'
+      raise Error, 'Commit or stash your changes first' unless @repo.clean?
+
+      @repo.fetch
+      @resuming = !@repo.tag_commit(@tag).nil?
+      resuming? ? preflight_resume : preflight_new
+    end
+
+    def preflight_new
+      raise Error, 'main is not in sync with origin/main; pull or push first' unless @repo.head == @repo.origin_main
+      raise Error, 'A headline is required for a new release' if @headline.to_s.strip.empty?
+
+      current = @repo.current_version
+      raise Error, "#{@version} is not newer than the current #{current}" unless
+        Gem::Version.new(@version) > Gem::Version.new(current)
+
+      # Cut once up front so an empty Unreleased section stops the release before any file
+      # is written
+      @changelog = Changelog.cut(@repo.read(CHANGELOG), @version, Date.today.iso8601)
+    end
+
+    def preflight_resume
+      raise Error, "#{@tag} exists but is not HEAD; check it out or pick another version" unless
+        @repo.tag_commit(@tag) == @repo.head
+
+      @headline = @repo.tag_subject(@tag).to_s.delete_prefix("#{@tag} - ")
+      @shell.say("Resuming #{@tag} (#{@headline})")
+    end
+
+    def checks
+      return @shell.say('Skipping checks (--skip-checks)') if @skip_checks || resuming?
+
+      @shell.run('bundle', 'exec', 'rake', 'test')
+      @shell.run('bundle', 'exec', 'rubocop')
+      @shell.run('bundle', 'exec', 'reek', '.')
+    end
+
+    def bump
+      return if resuming?
+
+      old = @repo.current_version
+      write_bump(old)
+      @shell.run('git', 'add', VERSION_FILE, LOCKFILE, CHANGELOG)
+      @shell.run('git', 'commit', '--quiet', '-m', "Bump version to #{@version}")
+      @shell.run('git', 'tag', '-s', @tag, '-m', "#{@tag} - #{@headline}")
+    end
+
+    def write_bump(old)
+      @shell.write(VERSION_FILE, @repo.read(VERSION_FILE).sub("VERSION = '#{old}'", "VERSION = '#{@version}'"))
+      @shell.write(LOCKFILE, @repo.read(LOCKFILE).sub("    #{GEM} (#{old})", "    #{GEM} (#{@version})"))
+      @shell.write(CHANGELOG, @changelog)
+    end
+
+    def push
+      return @shell.say("#{@tag} is already on origin") if @repo.tag_pushed?(@tag)
+
+      @shell.run('git', 'push', '--quiet', 'origin', 'main')
+      @shell.run('git', 'push', '--quiet', 'origin', @tag)
+    end
+
+    def github_release
+      return @shell.say("GitHub Release #{@tag} already exists") if @repo.github_release?(@tag)
+
+      Dir.mktmpdir('teems-release') do |dir|
+        notes = File.join(dir, 'notes.md')
+        File.write(notes, "#{release_notes}\n")
+        @shell.run('gh', 'release', 'create', @tag, '--verify-tag', '--title', "#{@tag} - #{@headline}",
+                   '--notes-file', notes)
+      end
+    end
+
+    # The section from the tagged CHANGELOG (or, under --dry-run before the cut, Unreleased)
+    def release_notes
+      text = @shell.dry_run? && !resuming? ? @changelog : @repo.read(CHANGELOG)
+      Changelog.notes(text, @version)
+    end
+
+    def gem_push = GemPublisher.new(@version, @tag, shell: @shell, repo: @repo).call
+  end
+
+  # Builds the gem from the release tag in a clean worktree, so nothing uncommitted can end
+  # up in it, and pushes it to RubyGems with a one-time code
+  class GemPublisher
+    def initialize(version, tag, shell:, repo:)
+      @version = version
+      @tag = tag
+      @shell = shell
+      @repo = repo
+    end
+
+    def call
+      return @shell.say("#{GEM} #{@version} is already on RubyGems") if @repo.gem_published?(@version)
+
+      Dir.mktmpdir('teems-release') do |dir|
+        tree = File.join(dir, 'tree')
+        @shell.run('git', 'worktree', 'add', '--quiet', '--detach', tree, @tag)
+        build_and_push(tree)
+      ensure
+        @shell.run('git', 'worktree', 'remove', '--force', tree) if File.directory?(tree)
+      end
+    end
+
+    private
+
+    def build_and_push(tree)
+      gem_file = "#{GEM}-#{@version}.gem"
+      @shell.run('gem', 'build', "#{GEM}.gemspec", chdir: tree)
+      otp = one_time_code
+      otp_args = otp ? ['--otp', otp] : []
+      @shell.run('gem', 'push', gem_file, *otp_args, secret: otp, chdir: tree)
+    end
+
+    # From 1Password when op can supply it; nil lets gem push ask for the code itself
+    def one_time_code
+      return '000000' if @shell.dry_run?
+
+      code = @shell.capture('op', 'item', 'get', OP_ITEM, '--otp')
+      @shell.say("No one-time code from 1Password item #{OP_ITEM.inspect}; gem push will ask") unless code
+      code
+    end
+  end
+
+  # Parses the command line and runs the release
+  module CLI
+    USAGE = 'Usage: bin/release VERSION "Headline" [--dry-run] [--skip-checks]'
+
+    module_function
+
+    def run(argv, out: $stdout, err: $stderr)
+      flags, args = argv.partition { |arg| arg.start_with?('--') }
+      return usage(out, 0) if flags.include?('--help')
+      return usage(err, 1) unless valid?(flags, args)
+
+      shell = Shell.new(dry_run: flags.include?('--dry-run'), out: out)
+      Release.new(args[0], args[1], shell: shell, skip_checks: flags.include?('--skip-checks')).call
+      0
+    rescue Error => e
+      err.puts("release: #{e.message}")
+      1
+    end
+
+    def valid?(flags, args)
+      (flags - %w[--dry-run --skip-checks]).empty? && args.size.between?(1, 2) &&
+        args[0].match?(/\A\d+\.\d+\.\d+\z/)
+    end
+
+    def usage(io, code)
+      io.puts(USAGE)
+      code
+    end
+  end
+end
+
+exit TeemsRelease::CLI.run(ARGV) if $PROGRAM_NAME == __FILE__

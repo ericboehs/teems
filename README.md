@@ -342,6 +342,15 @@ rake test        # Run tests
 rake console     # Interactive console
 ```
 
+### Releasing
+
+```bash
+bin/release 0.10.0 "Headline" --dry-run   # Show every step, change nothing
+bin/release 0.10.0 "Headline"             # Release
+```
+
+`bin/release` runs the tests, RuboCop and reek (`--skip-checks` skips them), bumps `lib/teems/version.rb` and `Gemfile.lock`, turns the CHANGELOG's Unreleased entries into a dated `## [0.10.0]` section, commits, and makes the signed tag `v0.10.0 - Headline`. It then pushes main and the tag, creates the GitHub Release with that CHANGELOG section as its notes, and builds the gem from the tag in a clean worktree to push it to RubyGems. The one-time code comes from 1Password (`op item get "$TEEMS_RUBYGEMS_OP_ITEM" --otp`, default item `Rubygems`); without `op`, `gem push` asks for it. It refuses to start off main, with uncommitted changes, out of sync with origin, with a version that isn't newer, or with nothing under Unreleased. Each step is skipped once done, so if one fails (a wrong code, say), run the same command again and it carries on from there.
+
 ## License
 
 MIT License. See [LICENSE](LICENSE).
