@@ -51,8 +51,15 @@ module Teems
         days_back = clamp_window(request.number('days_back', @settings.days_back))
         [200, ICS, @feed.call(days, days_back)]
       rescue StandardError => e
-        turn.log.call("feed error: #{e.message}")
+        turn.log.call("feed error: #{error_detail(e)}")
         [500, TEXT, "Error generating calendar\n"]
+      end
+
+      # The class tells an expired sign-in (Teems::ApiError) from a timeout or a bug, and the
+      # message is kept to one line, free of control characters, so it reads in a launchd log
+      def error_detail(error)
+        message = Support::ControlChars.strip(error.message).gsub(/\s+/, ' ').strip
+        "#{error.class}: #{message}"
       end
 
       def clamp_window(value) = value.clamp(0, MAX_WINDOW_DAYS)

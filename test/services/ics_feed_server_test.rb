@@ -71,7 +71,15 @@ class IcsFeedServerTest < Minitest::Test
 
     assert_equal '500', response.code
     assert_equal "Error generating calendar\n", response.body
-    assert_includes @log.first, 'feed error: HTTP 401: token expired'
+    assert_includes @log.first, 'feed error: Teems::ApiError: HTTP 401: token expired'
+  end
+
+  def test_feed_error_detail_is_one_clean_log_line
+    start(feed: ->(_days, _back) { raise Timeout::Error, "execution expired\n  \e[31mretry\e[0m later" })
+    get('/calendar.ics')
+
+    assert_includes @log.first, 'feed error: Timeout::Error: execution expired [31mretry[0m later'
+    refute_match(/[\n\e]/, @log.first)
   end
 
   def test_refused_client_gets_403_logged_once
