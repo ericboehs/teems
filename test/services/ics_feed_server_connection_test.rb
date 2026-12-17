@@ -67,7 +67,7 @@ class IcsFeedServerConnectionTest < Minitest::Test
 
     def wait_readable(_timeout) = self
     def recv(_length, _flags) = 'G'
-    def gets = (@lines ||= ["GET /health HTTP/1.1\r\n", "\r\n"]).shift
+    def gets(*_args) = (@lines ||= ["GET /health HTTP/1.1\r\n", "\r\n"]).shift
     def remote_address = Addrinfo.tcp('127.0.0.1', 50_000)
     def write(_data) = raise(Errno::EPIPE)
 
@@ -91,5 +91,20 @@ class IcsFeedServerConnectionTest < Minitest::Test
     @server.stop
 
     assert @thread.join(2), 'serve should return after stop'
+  end
+
+  # The cap itself: a client that holds its slot open cannot grow this server's thread
+  # count without bound (the acceptance half of this is exercised live in
+  # ics_feed_server_security_test.rb-adjacent flows; this is the capacity logic in isolation)
+  def test_connection_slots_caps_concurrent_reservations
+    slots = Teems::Services::IcsFeedServer::ConnectionSlots.new(2)
+
+    assert slots.reserve
+    assert slots.reserve
+    refute slots.reserve
+
+    slots.release
+
+    assert slots.reserve
   end
 end

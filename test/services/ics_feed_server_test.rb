@@ -3,7 +3,8 @@
 require 'test_helper'
 require_relative 'ics_feed_server_helpers'
 
-# Tests IcsFeedServer routes, window overrides, errors, the allow list and HEAD
+# Tests IcsFeedServer routes, window overrides, errors, and the allow list. See
+# ics_feed_server_security_test.rb for the Host header, --token and real-allow-list tests.
 class IcsFeedServerTest < Minitest::Test
   include IcsFeedServerTestHelpers
 
@@ -33,6 +34,13 @@ class IcsFeedServerTest < Minitest::Test
     assert_equal [[3, 0]], @calls
   end
 
+  def test_window_is_clamped_so_a_client_cannot_force_a_huge_fetch
+    start
+    get('/calendar.ics?days=99999&days_back=99999')
+
+    assert_equal [[366, 366]], @calls
+  end
+
   def test_requests_are_logged
     start
     get('/health')
@@ -57,12 +65,13 @@ class IcsFeedServerTest < Minitest::Test
     assert_empty @calls
   end
 
-  def test_feed_failure_is_an_error_response
+  def test_feed_failure_is_a_generic_error_response_with_detail_logged
     start(feed: ->(_days, _back) { raise Teems::ApiError, 'HTTP 401: token expired' })
     response = get('/calendar.ics')
 
     assert_equal '500', response.code
-    assert_equal "Error generating calendar: HTTP 401: token expired\n", response.body
+    assert_equal "Error generating calendar\n", response.body
+    assert_includes @log.first, 'feed error: HTTP 401: token expired'
   end
 
   def test_refused_client_gets_403_logged_once

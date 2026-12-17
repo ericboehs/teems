@@ -6,32 +6,58 @@ require 'uri'
 module Teems
   module Services
     # The request line of one HTTP request to `teems cal serve`, read off a client socket.
-    # Headers are read and dropped: the feed needs only the verb, the path and the query.
+    # Headers are read and dropped, except Host (checked against DNS rebinding by the
+    # server). A request has READ_TIMEOUT seconds total to arrive, not per line, and no
+    # line (request line or header) may exceed MAX_LINE_BYTES.
     class IcsFeedRequest
       READ_TIMEOUT = 10
       MAX_HEADER_LINES = 100
+      MAX_LINE_BYTES = 8192
 
-      attr_reader :verb, :target
+      attr_reader :verb, :target, :host
 
-      # nil when the client sends nothing usable within READ_TIMEOUT seconds
+      # nil when the client sends nothing usable within READ_TIMEOUT seconds total
       def self.read(socket)
-        verb, target = next_line(socket).to_s.split
+        deadline = monotonic + READ_TIMEOUT
+        verb, target = next_line(socket, deadline).to_s.split
         return unless target
 
-        skip_headers(socket)
-        new(verb, target)
+        host = read_headers(socket, deadline)
+        new(verb, target, host)
       end
 
-      def self.skip_headers(socket)
-        MAX_HEADER_LINES.times { break if next_line(socket).to_s.strip.empty? }
+      # Returns the Host header's value, or nil if the client sent none
+      def self.read_headers(socket, deadline)
+        host = nil
+        MAX_HEADER_LINES.times do
+          line = next_line(socket, deadline).to_s.strip
+          break if line.empty?
+
+          host ||= header_value(line, 'host')
+        end
+        host
       end
 
-      def self.next_line(socket) = socket.wait_readable(READ_TIMEOUT) && socket.gets
-      private_class_method :skip_headers, :next_line
+      def self.header_value(line, name)
+        key, value = line.split(':', 2)
+        value.strip if value && key.strip.casecmp(name).zero?
+      end
 
-      def initialize(verb, target)
+      # nil once the deadline has passed, so one slow client cannot hold a thread forever
+      def self.next_line(socket, deadline)
+        remaining = deadline - monotonic
+        return nil if remaining <= 0
+
+        socket.wait_readable(remaining) && socket.gets("\n", MAX_LINE_BYTES)
+      end
+
+      def self.monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      private_class_method :read_headers, :header_value, :next_line, :monotonic
+
+      def initialize(verb, target, host)
         @verb = verb
         @target = target
+        @host = host
       end
 
       def head? = verb == 'HEAD'
