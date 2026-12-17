@@ -9,9 +9,14 @@ module Teems
     # subscribed calendar client retries every few minutes forever.
     class IcsFeedAllowList
       # Raises ArgumentError on an entry that is not an IP address or CIDR network, so a typo
-      # stops the server instead of silently opening the feed to everyone
+      # stops the server instead of silently opening the feed to everyone. "any" (case
+      # insensitive) is the explicit way to say anyone may connect, distinct from leaving
+      # --allow unset (see CalIcsServe's non-loopback --host guard).
       def self.parse(spec)
-        new(spec.to_s.split(/[\s,;]+/).reject(&:empty?).map { |entry| network(entry) })
+        normalized = spec.to_s.strip
+        return new([]) if normalized.empty? || normalized.casecmp('any').zero?
+
+        new(normalized.split(/[\s,;]+/).reject(&:empty?).map { |entry| network(entry) })
       end
 
       def self.network(entry)

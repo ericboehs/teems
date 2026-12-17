@@ -2,58 +2,14 @@
 
 require 'test_helper'
 require_relative 'cal_ics_helpers'
+require_relative 'cal_ics_serve_helpers'
 
 # Tests `teems cal serve` wiring: settings and allow list handed to the server, the cached
-# feed, signal handling, and the --allow and listen failures. The server itself is faked.
+# feed, and signal handling. See cal_ics_serve_validation_test.rb for --token/--port/--ttl/
+# --host/--allow validation.
 class CalIcsServeCommandTest < Minitest::Test
   include CalIcsTestHelpers
-
-  # Records what the command builds and does with it, without opening a socket
-  class FakeServer
-    attr_reader :settings, :feed, :allow_list, :served
-
-    def initialize(settings, feed:, allow_list:, start_error: nil)
-      @settings = settings
-      @feed = feed
-      @allow_list = allow_list
-      @start_error = start_error
-    end
-
-    def start
-      raise @start_error if @start_error
-
-      self
-    end
-
-    def url = "http://#{settings.host}:#{settings.port}/calendar.ics"
-    def serve = @served = true
-    def stop = nil
-  end
-
-  def run_serve(args, start_error: nil)
-    @traps = []
-    with_temp_config do
-      result = capture_output { |output| execute_serve(args, output, start_error) }
-      @stderr = result[:stderr]
-    end
-  end
-
-  def execute_serve(args, output, start_error)
-    @runner = configured_runner(output: output)
-    @runner.api_client.stub('calendarView', { 'value' => [graph_event('a')] })
-    Teems::Services::IcsFeedServer.stub(:new, fake_server_builder(start_error)) do
-      Signal.stub(:trap, ->(signal, &_block) { @traps << signal }) do
-        @command = Teems::Commands::Cal.new(['serve', *args], runner: @runner)
-        @code = @command.execute
-      end
-    end
-  end
-
-  def fake_server_builder(start_error)
-    lambda do |settings, feed:, allow_list:|
-      @server = FakeServer.new(settings, feed: feed, allow_list: allow_list, start_error: start_error)
-    end
-  end
+  include CalIcsServeTestHelpers
 
   def test_defaults
     run_serve([])
@@ -67,18 +23,19 @@ class CalIcsServeCommandTest < Minitest::Test
   end
 
   def test_options
-    run_serve(%w[--host 0.0.0.0 --port 9000 --ttl 60 --days 30 --days-back 0 --allow 10.0.1.195])
+    run_serve(%w[--host 0.0.0.0 --port 9000 --ttl 60 --days 30 --days-back 0 --allow 192.0.2.195])
     settings = @server.settings
 
     assert_equal ['0.0.0.0', 9000, 30, 0], [settings.host, settings.port, settings.days, settings.days_back]
-    assert_equal 'loopback, 10.0.1.195/32', @server.allow_list.to_s
+    assert_nil settings.token
+    assert_equal 'loopback, 192.0.2.195/32', @server.allow_list.to_s
   end
 
   def test_announces_where_it_listens
-    run_serve(%w[--allow 10.0.1.195])
+    run_serve(%w[--allow 192.0.2.195])
 
     assert_includes @stderr, 'teems cal serve listening on http://127.0.0.1:8842/calendar.ics'
-    assert_includes @stderr, 'ttl=300s, days=60, days_back=7, allow=loopback, 10.0.1.195/32'
+    assert_includes @stderr, 'ttl=300s, days=60, days_back=7, allow=loopback, 192.0.2.195/32'
   end
 
   def test_log_lines_go_to_stderr
@@ -119,14 +76,6 @@ class CalIcsServeCommandTest < Minitest::Test
     assert_equal %w[INT TERM], @traps
   end
 
-  def test_bad_allow_entry_fails_closed
-    run_serve(%w[--allow 10.0.1.300])
-
-    assert_equal 1, @code
-    assert_nil @server
-    assert_includes @stderr, '--allow: "10.0.1.300" is not an IP address or CIDR network'
-  end
-
   def test_port_in_use
     run_serve([], start_error: Errno::EADDRINUSE.new('bind(2)'))
 
@@ -142,5 +91,6 @@ class CalIcsServeCommandTest < Minitest::Test
     assert_includes help, 'teems cal serve [opts]'
     assert_includes help, 'SERVE OPTIONS'
     assert_includes help, '--allow ADDRS'
+    assert_includes help, '--token [TOKEN]'
   end
 end
