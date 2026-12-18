@@ -25,8 +25,17 @@ class ReleaseStepsTest < Minitest::Test
 
     assert_equal ['bundle exec rake', 'bundle exec rubocop', 'bundle exec reek', 'git add lib/teems/version.rb',
                   'git commit --quiet', 'git tag -s', 'git push --quiet', 'git push --quiet',
-                  'gh release create', 'git worktree add', 'gem build teems.gemspec', 'gem push teems-0.10.0.gem',
-                  'git worktree remove'], firsts
+                  'git worktree add', 'gem build teems.gemspec', 'gem push teems-0.10.0.gem',
+                  'git worktree remove', 'gh release create'], firsts
+  end
+
+  def test_gem_is_pushed_before_the_github_release_is_created
+    release
+
+    gem_push_at = @shell.commands.index { |cmd| cmd.first(2) == %w[gem push] }
+    release_at = @shell.commands.index { |cmd| cmd.first(2) == %w[gh release] }
+
+    assert_operator gem_push_at, :<, release_at
   end
 
   def test_new_release_bumps_files_and_tags_with_the_headline

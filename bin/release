@@ -156,8 +156,8 @@ module TeemsRelease
       checks
       bump
       push
-      github_release
       gem_push
+      github_release
       @shell.say("Released #{GEM} #{@version}#{' (dry run: nothing changed)' if @shell.dry_run?}")
     end
 
