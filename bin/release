@@ -12,10 +12,12 @@
 #    "## [VERSION] - today"; commits "Bump version to VERSION" and makes the signed tag
 #    "vVERSION - Headline".
 # 4. Push: main and the tag.
-# 5. GitHub Release for the tag, its notes the CHANGELOG section.
-# 6. RubyGems: builds the gem from the tag in a clean worktree and pushes it with a one-time
-#    code from 1Password (op item get "$TEEMS_RUBYGEMS_OP_ITEM" --otp, default "Rubygems");
-#    without op, gem push asks for the code itself.
+# 5. RubyGems: builds the gem from the tag in a clean worktree and pushes it with a one-time
+#    code from 1Password (op item get "$TEEMS_RUBYGEMS_OP_ITEM" --otp, default "Rubygems"),
+#    passed via the GEM_HOST_OTP_CODE env var rather than an argv flag; without op, gem push
+#    asks for the code itself.
+# 6. GitHub Release for the tag, its notes the CHANGELOG section. This runs last, after the
+#    gem is on RubyGems, so a failed gem push never leaves a public release with no gem.
 #
 # Every step is skipped when it is already done, so after a failure (a wrong code, a network
 # blip) running the same command again carries on from where it stopped. --dry-run prints
@@ -76,11 +78,11 @@ module TeemsRelease
     def dry_run? = @dry_run
 
     # A command that changes something; secret arguments are shown as [redacted]
-    def run(*cmd, secret: nil, chdir: ROOT)
-      say("$ #{display(cmd, secret)}")
+    def run(*cmd, secret: nil, env: {}, chdir: ROOT)
+      say("$ #{display(cmd, secret, env)}")
       return if @dry_run
 
-      system(*cmd, chdir: chdir) or raise Error, "Failed: #{display(cmd, secret)}"
+      system(env, *cmd, chdir: chdir) or raise Error, "Failed: #{display(cmd, secret, env)}"
     end
 
     # A query: its stdout, or nil when it fails
@@ -98,7 +100,11 @@ module TeemsRelease
 
     private
 
-    def display(cmd, secret) = cmd.map { |arg| secret && arg == secret ? '[redacted]' : quote(arg) }.join(' ')
+    def display(cmd, secret, env = {})
+      (env.map { |k, v| "#{k}=#{redact(v, secret)}" } + cmd.map { |arg| redact(arg, secret) }).join(' ')
+    end
+
+    def redact(arg, secret) = secret && arg == secret ? '[redacted]' : quote(arg)
 
     def quote(arg) = arg.match?(%r{\A[\w@%+=:,./-]+\z}) ? arg : "'#{arg.gsub("'") { "'\\''" }}'"
   end
@@ -309,8 +315,8 @@ module TeemsRelease
       gem_file = "#{GEM}-#{@version}.gem"
       @shell.run('gem', 'build', "#{GEM}.gemspec", chdir: tree)
       otp = one_time_code
-      otp_args = otp ? ['--otp', otp] : []
-      @shell.run('gem', 'push', gem_file, *otp_args, secret: otp, chdir: tree)
+      env = otp ? { 'GEM_HOST_OTP_CODE' => otp } : {}
+      @shell.run('gem', 'push', gem_file, env: env, secret: otp, chdir: tree)
     end
 
     # From 1Password when op can supply it; nil lets gem push ask for the code itself

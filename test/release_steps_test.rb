@@ -55,10 +55,14 @@ class ReleaseStepsTest < Minitest::Test
     assert_equal "- New.\n", @shell.notes
   end
 
-  def test_gem_push_uses_the_one_time_code
+  def test_gem_push_uses_the_one_time_code_via_env_not_argv
     release
 
-    assert ran?('gem', 'push', 'teems-0.10.0.gem', '--otp', '[otp]')
+    assert ran?('gem', 'push', 'teems-0.10.0.gem')
+    refute ran?('gem', 'push', 'teems-0.10.0.gem', '--otp')
+    push_at = @shell.commands.index(['gem', 'push', 'teems-0.10.0.gem'])
+
+    assert_equal({ 'GEM_HOST_OTP_CODE' => '[otp]' }, @shell.envs[push_at])
   end
 
   def test_without_a_code_gem_push_asks_for_it
