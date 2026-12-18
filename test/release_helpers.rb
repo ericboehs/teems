@@ -61,7 +61,7 @@ module ReleaseTestDoubles
     }.freeze
 
     attr_accessor :branch, :clean, :head, :origin_main, :tag_commit_value, :tag_subject_value,
-                  :tag_pushed, :release, :published, :current_version, :head_subject
+                  :tag_pushed, :release, :published, :current_version, :head_subject, :head_parent
 
     def initialize(shell)
       @shell = shell
@@ -73,6 +73,7 @@ module ReleaseTestDoubles
       @published = false
       @current_version = '0.9.0'
       @head_subject = ''
+      @head_parent = 'abc'
     end
 
     def fetch = nil

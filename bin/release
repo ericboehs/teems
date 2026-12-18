@@ -128,6 +128,8 @@ module TeemsRelease
 
     def origin_main = @shell.capture('git', 'rev-parse', 'origin/main')
 
+    def head_parent = @shell.capture('git', 'rev-parse', 'HEAD^')
+
     def tag_commit(tag) = @shell.capture('git', 'rev-parse', '--verify', '--quiet', "#{tag}^{commit}")
 
     def head_subject = @shell.capture('git', 'show', '-s', '--format=%s', 'HEAD')
@@ -213,6 +215,9 @@ module TeemsRelease
 
     def preflight_bumped
       raise Error, 'A headline is required for a new release' if @headline.to_s.strip.empty?
+      # The bump commit must be the only thing on top of origin/main, or the tag would cover
+      # unpushed commits (or origin moved on and the push could never fast-forward)
+      raise Error, 'Bump commit is not directly on origin/main' unless @repo.head_parent == @repo.origin_main
 
       @shell.say("#{@version} is already committed (#{@tag} wasn't created); creating the tag")
     end
@@ -232,16 +237,17 @@ module TeemsRelease
       old = @repo.current_version
       originals = { VERSION_FILE => @repo.read(VERSION_FILE), LOCKFILE => @repo.read(LOCKFILE),
                     CHANGELOG => @repo.read(CHANGELOG) }
-      write_bump(old)
-      @shell.run('git', 'add', VERSION_FILE, LOCKFILE, CHANGELOG)
-      commit_bump(originals)
+      commit_bump(old, originals)
       tag_bump
     end
 
     # Leaves the bump commit in place for a resumed run to find, by #preflight, if "git tag -s"
     # fails next; but rolls the written files back if the commit itself fails, so the tree is
     # clean again and a resumed run starts over from #preflight_new
-    def commit_bump(originals)
+    # (A failure inside the rollback itself replaces the original error)
+    def commit_bump(old, originals)
+      write_bump(old)
+      @shell.run('git', 'add', VERSION_FILE, LOCKFILE, CHANGELOG)
       @shell.run('git', 'commit', '--quiet', '-m', "Bump version to #{@version}")
     rescue Error
       originals.each { |path, content| @shell.write(path, content) }

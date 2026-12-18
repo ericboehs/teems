@@ -43,6 +43,24 @@ class ReleaseResumeTest < Minitest::Test
     assert_empty @shell.writes
   end
 
+  def test_refuses_a_committed_bump_that_is_not_directly_on_origin_main
+    stub_bumped_head
+    @repo.head_parent = 'unpushed'
+    error = assert_raises(TeemsRelease::Error) { release('0.10.0', 'Big things') }
+
+    assert_includes error.message, 'not directly on origin/main'
+    refute ran?('git', 'tag')
+  end
+
+  def test_restores_bumped_files_when_git_add_fails
+    @shell = RecordingShell.new(fail_on: %w[git add])
+    @repo = FakeRepo.new(@shell)
+
+    assert_raises(TeemsRelease::Error) { release }
+
+    assert_restored_originals
+  end
+
   def test_resuming_a_committed_bump_still_requires_a_headline
     @repo.current_version = '0.10.0'
     @repo.head_subject = 'Bump version to 0.10.0'
