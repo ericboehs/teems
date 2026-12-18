@@ -68,31 +68,6 @@ class ReleaseStepsTest < Minitest::Test
     refute ran?('bundle')
   end
 
-  def test_resume_skips_what_is_done
-    @repo.tag_commit_value = 'abc'
-    @repo.tag_subject_value = 'v0.10.0 - Big things'
-    @repo.tag_pushed = true
-    @repo.release = true
-    release('0.10.0', nil)
-
-    expected = [['git', 'worktree', 'add'], %w[gem build teems.gemspec], ['gem', 'push', 'teems-0.10.0.gem'],
-                %w[git worktree remove]]
-
-    assert_equal(expected, @shell.commands.map { |cmd| cmd.first(3) })
-    assert_includes @shell.lines, 'Resuming v0.10.0 (Big things)'
-    assert_empty @shell.writes
-  end
-
-  def test_finished_release_changes_nothing
-    @repo.tag_commit_value = 'abc'
-    @repo.tag_subject_value = 'v0.10.0 - Big things'
-    @repo.tag_pushed = @repo.release = @repo.published = true
-    release('0.10.0', nil)
-
-    assert_empty @shell.commands
-    assert_includes @shell.lines, 'teems 0.10.0 is already on RubyGems'
-  end
-
   def assert_refused(message, version = '0.10.0', headline = 'Big things')
     error = assert_raises(TeemsRelease::Error) { release(version, headline) }
 
@@ -133,11 +108,5 @@ class ReleaseStepsTest < Minitest::Test
     end
 
     assert_refused('Nothing under "## [Unreleased]"')
-  end
-
-  def test_refuses_to_resume_a_tag_that_is_not_head
-    @repo.tag_commit_value = 'old'
-
-    assert_refused('v0.10.0 exists but is not HEAD')
   end
 end

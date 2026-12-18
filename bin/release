@@ -124,6 +124,8 @@ module TeemsRelease
 
     def tag_commit(tag) = @shell.capture('git', 'rev-parse', '--verify', '--quiet', "#{tag}^{commit}")
 
+    def head_subject = @shell.capture('git', 'show', '-s', '--format=%s', 'HEAD')
+
     def tag_subject(tag) = @shell.capture('git', 'tag', '-l', '--format=%(contents:subject)', tag)
 
     def tag_pushed?(tag) = !@shell.capture('git', 'ls-remote', '--tags', 'origin', "refs/tags/#{tag}").to_s.empty?
@@ -146,6 +148,7 @@ module TeemsRelease
       @repo = repo
       @skip_checks = skip_checks
       @resuming = false
+      @bumped = false
     end
 
     def call
@@ -163,14 +166,23 @@ module TeemsRelease
     # Decided once, in #preflight: the tag already existed when this run started
     def resuming? = @resuming
 
+    # Decided once, in #preflight: the bump commit exists but the tag doesn't, because a
+    # previous run's "git tag -s" failed (gpg, pinentry) after the commit succeeded
+    def bumped? = @bumped
+
     def preflight
       raise Error, "Release from main, not #{@repo.branch}" unless @repo.branch == 'main'
       raise Error, 'Commit or stash your changes first' unless @repo.clean?
 
       @repo.fetch
       @resuming = !@repo.tag_commit(@tag).nil?
-      resuming? ? preflight_resume : preflight_new
+      return preflight_resume if resuming?
+
+      @bumped = bump_commit_on_head?
+      bumped? ? preflight_bumped : preflight_new
     end
+
+    def bump_commit_on_head? = @repo.current_version == @version && @repo.head_subject == "Bump version to #{@version}"
 
     def preflight_new
       raise Error, 'main is not in sync with origin/main; pull or push first' unless @repo.head == @repo.origin_main
@@ -193,8 +205,14 @@ module TeemsRelease
       @shell.say("Resuming #{@tag} (#{@headline})")
     end
 
+    def preflight_bumped
+      raise Error, 'A headline is required for a new release' if @headline.to_s.strip.empty?
+
+      @shell.say("#{@version} is already committed (#{@tag} wasn't created); creating the tag")
+    end
+
     def checks
-      return @shell.say('Skipping checks (--skip-checks)') if @skip_checks || resuming?
+      return @shell.say('Skipping checks (--skip-checks)') if @skip_checks || resuming? || bumped?
 
       @shell.run('bundle', 'exec', 'rake', 'test')
       @shell.run('bundle', 'exec', 'rubocop')
@@ -203,13 +221,29 @@ module TeemsRelease
 
     def bump
       return if resuming?
+      return tag_bump if bumped?
 
       old = @repo.current_version
+      originals = { VERSION_FILE => @repo.read(VERSION_FILE), LOCKFILE => @repo.read(LOCKFILE),
+                    CHANGELOG => @repo.read(CHANGELOG) }
       write_bump(old)
       @shell.run('git', 'add', VERSION_FILE, LOCKFILE, CHANGELOG)
-      @shell.run('git', 'commit', '--quiet', '-m', "Bump version to #{@version}")
-      @shell.run('git', 'tag', '-s', @tag, '-m', "#{@tag} - #{@headline}")
+      commit_bump(originals)
+      tag_bump
     end
+
+    # Leaves the bump commit in place for a resumed run to find, by #preflight, if "git tag -s"
+    # fails next; but rolls the written files back if the commit itself fails, so the tree is
+    # clean again and a resumed run starts over from #preflight_new
+    def commit_bump(originals)
+      @shell.run('git', 'commit', '--quiet', '-m', "Bump version to #{@version}")
+    rescue Error
+      originals.each { |path, content| @shell.write(path, content) }
+      @shell.run('git', 'reset', '--quiet')
+      raise
+    end
+
+    def tag_bump = @shell.run('git', 'tag', '-s', @tag, '-m', "#{@tag} - #{@headline}")
 
     def write_bump(old)
       @shell.write(VERSION_FILE, @repo.read(VERSION_FILE).sub("VERSION = '#{old}'", "VERSION = '#{@version}'"))
@@ -218,6 +252,9 @@ module TeemsRelease
     end
 
     def push
+      # Once the tag is on origin, main must already be too: #push always does both together,
+      # in order. Skipping both on a resume, rather than pushing main again on its own, avoids
+      # pushing commits landed on main after this release while the earlier run was stuck.
       return @shell.say("#{@tag} is already on origin") if @repo.tag_pushed?(@tag)
 
       @shell.run('git', 'push', '--quiet', 'origin', 'main')
