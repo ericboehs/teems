@@ -36,6 +36,32 @@ class MailIdCacheTest < Minitest::Test
     end
   end
 
+  FakeMessage = Data.define(:short_id, :id)
+
+  def test_same_listing_collision_stays_ambiguous_after_relisting
+    with_temp_config do
+      cache = Teems::Services::MailIdCache.new
+      first = FakeMessage.new('abcd1111', 'one')
+      cache.remember([first, FakeMessage.new('abcd1111', 'two')])
+      assert_nil cache.resolve('abcd1111')
+
+      cache.remember([first])
+      assert_nil Teems::Services::MailIdCache.new.resolve('abcd1111')
+    end
+  end
+
+  def test_collision_with_previous_listing_also_blocks_shared_prefix
+    with_temp_config do
+      cache = Teems::Services::MailIdCache.new
+      write_cache(JSON.generate('abcd1111' => 'one', 'abcd2222' => 'other'))
+      cache.remember([FakeMessage.new('abcd1111', 'two')])
+
+      assert_nil cache.resolve('abcd')
+      assert_nil cache.resolve('abcd1111')
+      assert_equal 'other', cache.resolve('abcd2222')
+    end
+  end
+
   def test_relisted_ids_are_evicted_last
     with_temp_config do
       one = mail_message('id-one')

@@ -17,8 +17,12 @@ module Teems
         return if messages.empty?
 
         # Listed IDs move to the end, so the ones in use are the last evicted
-        listed = messages.to_h { |message| [message.short_id, message.id] }
-        ids = load.except(*listed.keys).merge(listed)
+        ids = load
+        messages.each do |message|
+          short = message.short_id
+          previous = ids.delete(short) { message.id }
+          ids[short] = previous == message.id ? previous : nil
+        end
         write_atomic(JSON.generate(ids.to_a.last(MAX_ENTRIES).to_h))
       end
 
@@ -28,7 +32,7 @@ module Teems
         return token.to_s.strip unless prefix
 
         matches = ids_starting_with(prefix)
-        matches.one? ? matches.first : nil
+        matches.size == 1 ? matches.first : nil
       end
 
       # Lowercased short ID (or prefix) for a token that looks like one, else nil
