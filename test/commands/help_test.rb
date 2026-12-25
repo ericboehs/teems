@@ -44,6 +44,7 @@ class HelpCommandTest < Minitest::Test
 
     assert_match(/EXAMPLES:/, stdout)
     assert_match(/teems auth login/, stdout)
+    assert_match(/teems mail reply \h{16} Hi/, stdout)
   end
 
   def test_shows_usage_hint

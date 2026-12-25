@@ -99,8 +99,8 @@ module Teems
             teems transcripts sync         Download recent meeting transcripts
             teems mail list --unread       Unread messages in the Inbox
             teems mail list --unread --deck  Unread mail as a triage-deck spec (JSON)
-            teems mail read 3f9a2c1b       Read a message from the list
-            teems mail reply 3f9a2c1b Hi   Reply (shows it and asks first)
+            teems mail read 3f9a2c1b4d6e7809      Read a message from the list
+            teems mail reply 3f9a2c1b4d6e7809 Hi  Reply (shows it and asks first)
             teems who                      Show your profile
             teems who john                 Search for a user
             teems avatar                   Your own avatar photo
