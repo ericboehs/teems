@@ -120,6 +120,16 @@ class ApiClientBinaryTest < Minitest::Test
     assert_equal 0, client.chunks_read
   end
 
+  def test_get_binary_drains_a_chunked_error_but_retains_only_the_capped_prefix
+    prefix = 'x' * Teems::Services::ApiClient::MAX_BINARY_BYTES
+    client = StubbedBinaryClient.new(not_found: true, body: "#{prefix}overflow", chunk: CHUNK + 1)
+
+    assert_nil client.get_binary(:graph, '/v1.0/me/photo/$value', account: mock_account)
+    assert_equal 5, client.chunks_read
+    assert_equal prefix.bytesize, client.retained_body.bytesize
+    assert_equal prefix, client.retained_body
+  end
+
   def test_get_binary_does_not_refuse_an_error_reply_for_its_size
     length = (Teems::Services::ApiClient::MAX_BINARY_BYTES * 2).to_s
     client = StubbedBinaryClient.new(not_found: true, chunk: CHUNK, headers: { 'Content-Length' => length })
@@ -143,7 +153,7 @@ class ApiClientBinaryTest < Minitest::Test
 
   # ApiClient subclass that stubs the HTTP connection to return a canned binary response
   class StubbedBinaryClient < Teems::Services::ApiClient
-    attr_reader :last_request
+    attr_reader :last_request, :retained_body
     attr_accessor :chunks_read
 
     def initialize(not_found: false, body: 'binarydata', chunk: nil, headers: {})
@@ -156,6 +166,11 @@ class ApiClientBinaryTest < Minitest::Test
     end
 
     private
+
+    def handle_binary_response(response, body:)
+      @retained_body = body
+      super
+    end
 
     def get_http_for_endpoint(_endpoint_key)
       FakeHttp.new(self, @not_found, @body, chunk: @chunk, headers: @headers)
@@ -187,7 +202,7 @@ class ApiClientBinaryTest < Minitest::Test
       end
 
       def build_not_found_response
-        streaming_response('404', 'Not Found', '{"error":{"code":"ImageNotFound"}}', @headers)
+        streaming_response('404', 'Not Found', @body, @headers)
       end
 
       # A response whose #read_body yields the canned body in chunks (one by default), like a

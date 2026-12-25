@@ -99,17 +99,16 @@ module Teems
       end
 
       # Reads the response body in chunks as they arrive, keeping at most MAX_BINARY_BYTES of
-      # it; an oversized body is reported as too large rather than silently truncated
+      # it; an oversized success is reported as too large rather than silently truncated
       def stream_binary(http, req)
         body = +''.b
         response = http.request(req) { |res| read_capped_body(res, body) }
         [response, body]
       end
 
-      # Refuses a Content-Length over the cap before reading, and stops reading (dropping the
-      # connection) as soon as the chunks run past it, so an oversized body is never downloaded
-      # An error reply is never refused for its size: its body is kept up to the cap and the
-      # rest dropped, so a large 401 or 404 still reaches the token refresh or the fallback
+      # For successes, refuse an oversized Content-Length or stop at the first oversized chunk.
+      # Drain errors in full but retain only the capped prefix so even a large 401 or 404
+      # still reaches the refresh or fallback.
       # :reek:FeatureEnvy (it reads one streamed response into one buffer)
       def read_capped_body(response, body)
         success = response.is_a?(Net::HTTPSuccess)
