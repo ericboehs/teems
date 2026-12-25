@@ -23,7 +23,7 @@ class MailMarkdownTest < Minitest::Test
   end
 
   def test_filename_fallbacks_and_slug_limit
-    assert_match(/\A2026-10-20-no-subject-\h{8}\.md\z/, Markdown.filename(mail_message('subject' => '!!!')))
+    assert_match(/\A2026-10-20-no-subject-\h{16}\.md\z/, Markdown.filename(mail_message('subject' => '!!!')))
     assert_match(/\Aunknown-date-/, Markdown.filename(mail_message('receivedDateTime' => nil)))
     assert_equal 80, Markdown.filename(mail_message('subject' => 'a' * 200)).split('-')[3].length
   end

@@ -149,7 +149,7 @@ module Teems
       end
 
       def answering_outgoing
-        original = mail_api.message(resolve_message_id(positional_args[1]))
+        original = mail_api.message(action_message_id(positional_args[1]))
         to, cc = answer_recipients(original)
         outgoing(to: to, cc: cc, bcc: [], subject: answer_subject(original.subject), original: original)
       end

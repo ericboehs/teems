@@ -48,7 +48,7 @@ module Teems
         return selected_targets if selecting?
         raise Error, "Usage: teems mail #{triage_action} <id>... (or --search QUERY, --folder NAME)" if ids.empty?
 
-        named = ids.map { |token| resolve_message_id(token) }
+        named = ids.map { |token| action_message_id(token) }
         @options[:thread] ? thread_targets(named) : Targets.named(named)
       end
 
@@ -102,6 +102,15 @@ module Teems
         raise Error, "-n must be between 1 and #{BULK_MAX}" unless limit.between?(1, BULK_MAX)
 
         limit
+      end
+
+      def action_message_id(token)
+        prefix = Services::MailIdCache.short_prefix(token)
+        if prefix && prefix.length < 16
+          raise Error, "Unknown message ID: #{token} (list the mail again, then use the new ID)"
+        end
+
+        resolve_message_id(token)
       end
 
       def resolve_message_id(token)

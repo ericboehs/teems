@@ -51,7 +51,7 @@ class MailCommandTest < Minitest::Test
       result = run_mail(['list'], stubs: { '/messages' => messages('m1') })
 
       assert_equal 0, result[:code]
-      assert_match(/\A\h{8}  2026-10-20 09:05  Alice Smith\s+Quarterly report: Q3  unread\n\z/, result[:stdout])
+      assert_match(/\A\h{16}  2026-10-20 09:05  Alice Smith\s+Quarterly report: Q3  unread\n\z/, result[:stdout])
       call = result[:calls].first
 
       assert_equal '/v1.0/me/mailFolders/inbox/messages', call[:path]

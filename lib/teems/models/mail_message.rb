@@ -48,7 +48,7 @@ module Teems
       # Short handle shown in lists; `teems mail read` accepts it after a list or search
       def short_id = self.class.short_id(id)
 
-      def self.short_id(id) = Digest::SHA256.hexdigest(id.to_s)[0, 8]
+      def self.short_id(id) = Digest::SHA256.hexdigest(id.to_s)[0, 16]
 
       def read? = is_read
       def status = is_read ? 'Read' : 'Unread'

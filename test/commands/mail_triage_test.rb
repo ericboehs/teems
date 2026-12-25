@@ -146,6 +146,42 @@ class MailTriageCommandTest < Minitest::Test
     end
   end
 
+  FakeMail = Data.define(:short_id, :id)
+
+  def test_fake_legacy_card_after_eviction
+    with_temp_config do
+      cache = Teems::Services::MailIdCache.new
+      second = FakeMail.new('abcd1111', 'second-mail')
+      cache.remember([FakeMail.new('abcd1111', 'first-mail'), second])
+      cache.remember(Array.new(2000) { |n| FakeMail.new(format('%016x', n), "fake-#{n}") })
+      cache.remember([second])
+      assert_legacy_refused(cache, %w[archive abcd1111])
+    end
+  end
+
+  def test_fake_legacy_card_after_interleaved_write
+    with_temp_config do
+      cache = Teems::Services::MailIdCache.new
+      second = FakeMail.new('abcd1111', 'second-mail')
+      writer = Teems::Services::MailIdCache.new
+      messages = [second]
+      messages.define_singleton_method(:each) do |&block|
+        writer.remember([FakeMail.new('abcd1111', 'first-mail')])
+        super(&block)
+      end
+      cache.remember(messages)
+      assert_legacy_refused(cache, %w[reply abcd1111 hello --yes])
+    end
+  end
+
+  def assert_legacy_refused(cache, args)
+    assert_equal 'second-mail', cache.resolve('abcd1111')
+    result = run_mail(args, no_interactive: true)
+    assert_empty @api.calls
+    assert_equal 1, result[:code]
+    assert_includes result[:stderr], 'list the mail again, then use the new ID'
+  end
+
   def test_search_selection_with_yes
     with_temp_config do
       result = run_mail(['archive', '--search', 'from:jira', '--folder', 'Inbox', '--yes'],

@@ -46,7 +46,7 @@ class MailMessageTest < Minitest::Test
   end
 
   def test_short_id_is_stable_hex
-    assert_match(/\A\h{8}\z/, mail_message.short_id)
+    assert_match(/\A\h{16}\z/, mail_message.short_id)
     assert_equal mail_message.short_id, Teems::Models::MailMessage.short_id(sample_mail_message['id'])
   end
 
