@@ -110,6 +110,7 @@ module Teems
     autoload :SmimeContent, 'teems/services/smime_content'
     autoload :SmimeDecryptor, 'teems/services/smime_decryptor'
     autoload :MailLegacyFiles, 'teems/services/mail_legacy_files'
+    autoload :MailOldAttachments, 'teems/services/mail_old_attachments'
     autoload :MailSyncAttachments, 'teems/services/mail_sync_attachments'
     autoload :MailSyncEngine, 'teems/services/mail_sync_engine'
     autoload :MailSyncFolder, 'teems/services/mail_sync_folder'

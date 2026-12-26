@@ -300,6 +300,77 @@ class MailSyncEngineTest < Minitest::Test
     end
   end
 
+  # Made-up mail in a temp folder, synced once and put back under the old 8-digit short ID;
+  # returns the attachments folder
+  def sync_then_age(store)
+    @client.stub('/attachments/file1', { 'contentBytes' => ['hello'].pack('m0') })
+    stub_attachment_message([{ 'id' => 'file1', 'name' => 'a.txt', 'size' => 5 }])
+    engine(store, attachments: true).sync(INBOX)
+    root = File.join(store.folder_dir('Inbox'), 'attachments')
+    short_id = mail('m1').short_id
+    File.rename(File.join(root, short_id), File.join(root, short_id[0, 8]))
+    root
+  end
+
+  # Syncs the same message again; returns how often its attachment was downloaded
+  def downloads_on_resync(store)
+    before = @client.calls.length
+    @client.stub('deltatoken=d1', { 'value' => [sample_mail_message('id' => 'm1', 'hasAttachments' => true)],
+                                    '@odata.deltaLink' => 'https://g/delta?$deltatoken=d2' })
+    engine(store, attachments: true).sync(INBOX)
+    @client.calls.drop(before).count { |call| call[:path].include?('/attachments/file1') }
+  end
+
+  def test_attachments_under_the_old_short_id_are_moved_not_downloaded_again
+    with_store do |store|
+      root = sync_then_age(store)
+
+      assert_equal 0, downloads_on_resync(store)
+      assert_equal [mail('m1').short_id], Dir.children(root)
+      assert_equal 'hello', File.read(File.join(root, mail('m1').short_id, 'a.txt'))
+    end
+  end
+
+  def test_an_old_attachment_that_does_not_match_stays_where_it_is
+    with_store do |store|
+      root = sync_then_age(store)
+      old = File.join(root, mail('m1').short_id[0, 8])
+      File.write(File.join(old, 'a.txt'), 'edited by hand')
+      File.write(File.join(old, 'notes.txt'), 'mine')
+
+      assert_equal 1, downloads_on_resync(store)
+      assert_equal 'edited by hand', File.read(File.join(old, 'a.txt'))
+      assert_equal 'mine', File.read(File.join(old, 'notes.txt'))
+      assert_equal 'hello', File.read(File.join(root, mail('m1').short_id, 'a.txt'))
+    end
+  end
+
+  def test_an_old_folder_keeps_the_files_that_are_not_attachments
+    with_store do |store|
+      root = sync_then_age(store)
+      old = File.join(root, mail('m1').short_id[0, 8])
+      File.write(File.join(old, 'notes.txt'), 'mine')
+
+      assert_equal 0, downloads_on_resync(store)
+      assert_equal ['notes.txt'], Dir.children(old)
+    end
+  end
+
+  def test_an_old_folder_two_messages_share_is_left_alone
+    with_store do |store|
+      root = sync_then_age(store)
+      short_id = mail('m1').short_id
+      twin = "#{short_id[0, 8]}00000000"
+      real = Teems::Models::MailMessage.method(:short_id)
+      store.save_index('Inbox', store.load_index('Inbox').merge('twin' => { 'file' => 'twin.md' }))
+
+      Teems::Models::MailMessage.stub(:short_id, ->(id) { id == 'twin' ? twin : real.call(id) }) do
+        assert_equal 1, downloads_on_resync(store)
+      end
+      assert_equal 'hello', File.read(File.join(root, short_id[0, 8], 'a.txt'))
+    end
+  end
+
   def test_skipped_attachments_need_no_warning_handler
     with_store do |store|
       @client.stub_error('/attachments/gone', Teems::ApiError.new('HTTP 404: Not Found', status_code: 404))

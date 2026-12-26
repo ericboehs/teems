@@ -23,13 +23,14 @@ module Teems
         @api = api
         @store = store
         @options = options
+        @old = nil
       end
 
       # The message's attachments other than inline images and, for a message with no body, its
       # S/MIME envelope: ciphertext, so neither listed nor saved as a file
       def listing(message, folder_path)
         envelopes, files = list(message).partition { |item| message.bodyless? && Models::MailEncryption.envelope?(item) }
-        download_all(message, files, File.join(@store.folder_dir(folder_path), 'attachments')) if @options[:attachments]
+        download_all(message, files, folder_path) if @options[:attachments]
         Listing.new(names: Models::MailMessage.attachment_names(files), encrypted: envelopes.any?)
       end
 
@@ -63,8 +64,9 @@ module Teems
       end
 
       # Item and reference attachments (attached emails, cloud links) have no file to save
-      def download_all(message, files, attachments_dir)
-        dir = File.join(attachments_dir, message.short_id)
+      def download_all(message, files, folder_path)
+        dir = File.join(@store.folder_dir(folder_path), 'attachments', message.short_id)
+        @old = MailOldAttachments.new(store: @store, folder_path: folder_path, message: message)
         taken = Set.new
         files.each do |attachment|
           next unless attachment.fetch('@odata.type', FILE_ATTACHMENT) == FILE_ATTACHMENT
@@ -85,10 +87,10 @@ module Teems
         @options[:on_warning]&.call("Skipped #{what}: #{error.message}")
       end
 
-      # Skipped when a file of the same size is already there
+      # Skipped when a file of the same size is already there, or in the message's old folder
       def download(message, attachment, path)
         attachment_id, size = attachment.values_at('id', 'size')
-        return if File.size?(path) == size
+        return if File.size?(path) == size || @old.move?(path, size)
 
         bytes = @api.attachment(message.id, attachment_id)['contentBytes']
         save(path, bytes) if bytes

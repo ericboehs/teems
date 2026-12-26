@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- `teems mail sync --attachments` moves files saved under a message's old 8-digit short ID into its new folder instead of downloading them again. A file it can't match to one message stays where it is.
+
 ## [0.9.0] - 2026-12-17
 
 ### Added
